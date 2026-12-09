@@ -307,8 +307,8 @@ export function AuthGate({
             )}
           </div>
 
-          {/* Local Demo Access Buttons (DEV localhost only when Google Client ID is not configured) */}
-          {isDevMode && !clientId && (
+          {/* Local Demo Access Buttons (DEV localhost only — never rendered in production Vercel builds) */}
+          {isDevMode && (
             <div className="pt-3 border-t border-slate-100 space-y-2">
               <div className="text-[11px] font-bold text-slate-500 text-center">
                 Mode Pengembangan Lokal (localhost)

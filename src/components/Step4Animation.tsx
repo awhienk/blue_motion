@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -234,8 +234,8 @@ export function Step4LeftPanel({
   );
 }
 
-/** Mini live thumbnail canvas for the filmstrip timeline */
-function SceneMiniThumb({
+/** Memoized aspect-aware mini live thumbnail canvas for the filmstrip timeline */
+const SceneMiniThumb = memo(function SceneMiniThumb({
   project,
   style,
   sceneIndex,
@@ -245,6 +245,15 @@ function SceneMiniThumb({
   sceneIndex: number;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const scene = project.scenes[sceneIndex];
+  const dims =
+    project.aspectRatio === '16:9'
+      ? { w: 224, h: 126 }
+      : project.aspectRatio === '1:1'
+      ? { w: 160, h: 160 }
+      : project.aspectRatio === '3:4'
+      ? { w: 144, h: 192 }
+      : { w: 144, h: 256 };
 
   useEffect(() => {
     const canvas = ref.current;
@@ -255,10 +264,25 @@ function SceneMiniThumb({
       overrideSceneIndex: sceneIndex,
       suppressThumbnail: true,
     });
-  }, [project, style, sceneIndex]);
+  }, [
+    project.styleId,
+    project.aspectRatio,
+    project.backgroundOverrideMode,
+    project.backgroundCustomColor,
+    scene?.id,
+    scene?.narration,
+    scene?.visualType,
+    scene?.photoId,
+    scene?.themeOverride,
+    scene?.code,
+    style,
+    sceneIndex,
+    dims.w,
+    dims.h,
+  ]);
 
-  return <canvas ref={ref} width={144} height={256} className="w-full h-full object-cover" />;
-}
+  return <canvas ref={ref} width={dims.w} height={dims.h} className="w-full h-full object-cover" />;
+});
 
 export function Step4CenterStage({
   project,
@@ -334,8 +358,9 @@ export function Step4CenterStage({
                 !playedSfxCuesRef.current.has(cueKey)
               ) {
                 playedSfxCuesRef.current.add(cueKey);
-                const effVol = Math.min(1, (project.audio.sfxVolume / 100) * vol);
-                playTransitionSfx(project.audio.sfxMode, effVol);
+                // playTransitionSfx expects 0..100 volume scale
+                const effVolPct = Math.max(8, Math.min(100, Math.round(project.audio.sfxVolume * vol)));
+                playTransitionSfx(project.audio.sfxMode, effVolPct);
               }
             }
           : undefined,
@@ -1027,53 +1052,77 @@ export function Step4CenterStage({
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2">
-                      <label className="text-[10px] font-bold text-slate-500">
-                        Kiri↔Kanan ({project.subtitle.posX}%)
-                        <input
-                          type="range"
-                          min={4}
-                          max={96}
-                          value={project.subtitle.posX}
-                          onChange={(e) =>
-                            onUpdateProject({
-                              subtitle: { ...project.subtitle, posX: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full"
-                        />
-                      </label>
-                      <label className="text-[10px] font-bold text-slate-500">
-                        Atas↔Bawah ({project.subtitle.posY}%)
-                        <input
-                          type="range"
-                          min={4}
-                          max={96}
-                          value={project.subtitle.posY}
-                          onChange={(e) =>
-                            onUpdateProject({
-                              subtitle: { ...project.subtitle, posY: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full"
-                        />
-                      </label>
-                      <label className="text-[10px] font-bold text-slate-500">
-                        Miring ({project.subtitle.rotation}°)
-                        <input
-                          type="range"
-                          min={-45}
-                          max={45}
-                          value={project.subtitle.rotation}
-                          onChange={(e) =>
-                            onUpdateProject({
-                              subtitle: { ...project.subtitle, rotation: Number(e.target.value) },
-                            })
-                          }
-                          className="w-full"
-                        />
-                      </label>
-                    </div>
+                    {(() => {
+                      const isSceneScope = project.subtitle.scope === 'scene';
+                      const scOv = project.subtitle.sceneOverrides[activeScene.id];
+                      const curPosX = isSceneScope ? scOv?.posX ?? project.subtitle.posX : project.subtitle.posX;
+                      const curPosY = isSceneScope ? scOv?.posY ?? project.subtitle.posY : project.subtitle.posY;
+                      const curRot = isSceneScope ? scOv?.rotation ?? project.subtitle.rotation : project.subtitle.rotation;
+
+                      const setSubPos = (patch: { posX?: number; posY?: number; rotation?: number; anchor?: AnchorPosition }) => {
+                        if (isSceneScope) {
+                          onUpdateProject({
+                            subtitle: {
+                              ...project.subtitle,
+                              ...(patch.anchor ? { anchor: patch.anchor } : {}),
+                              sceneOverrides: {
+                                ...project.subtitle.sceneOverrides,
+                                [activeScene.id]: {
+                                  posX: patch.posX ?? curPosX,
+                                  posY: patch.posY ?? curPosY,
+                                  rotation: patch.rotation ?? curRot,
+                                },
+                              },
+                            },
+                          });
+                        } else {
+                          onUpdateProject({
+                            subtitle: {
+                              ...project.subtitle,
+                              ...patch,
+                            },
+                          });
+                        }
+                      };
+
+                      return (
+                        <div className="grid grid-cols-3 gap-2">
+                          <label className="text-[10px] font-bold text-slate-500">
+                            Kiri↔Kanan ({curPosX}%)
+                            <input
+                              type="range"
+                              min={4}
+                              max={96}
+                              value={curPosX}
+                              onChange={(e) => setSubPos({ posX: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </label>
+                          <label className="text-[10px] font-bold text-slate-500">
+                            Atas↔Bawah ({curPosY}%)
+                            <input
+                              type="range"
+                              min={4}
+                              max={96}
+                              value={curPosY}
+                              onChange={(e) => setSubPos({ posY: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </label>
+                          <label className="text-[10px] font-bold text-slate-500">
+                            Miring ({curRot}°)
+                            <input
+                              type="range"
+                              min={-45}
+                              max={45}
+                              value={curRot}
+                              onChange={(e) => setSubPos({ rotation: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </label>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* 3x3 Anchor Grid + Scope */}
@@ -1113,9 +1162,27 @@ export function Step4CenterStage({
                           title={a.label}
                           onClick={() => {
                             const c = anchorToCoords(a.id);
-                            onUpdateProject({
-                              subtitle: { ...project.subtitle, anchor: a.id, posX: c.x, posY: c.y },
-                            });
+                            if (project.subtitle.scope === 'scene') {
+                              const prevOv = project.subtitle.sceneOverrides[activeScene.id];
+                              onUpdateProject({
+                                subtitle: {
+                                  ...project.subtitle,
+                                  anchor: a.id,
+                                  sceneOverrides: {
+                                    ...project.subtitle.sceneOverrides,
+                                    [activeScene.id]: {
+                                      posX: c.x,
+                                      posY: c.y,
+                                      rotation: prevOv?.rotation ?? project.subtitle.rotation,
+                                    },
+                                  },
+                                },
+                              });
+                            } else {
+                              onUpdateProject({
+                                subtitle: { ...project.subtitle, anchor: a.id, posX: c.x, posY: c.y },
+                              });
+                            }
                           }}
                           className={`h-8 rounded-lg border text-[10px] font-bold transition-colors ${
                             project.subtitle.anchor === a.id
@@ -1585,7 +1652,34 @@ export function Step4CenterStage({
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const hook = project.thumbnail.headlineOverride || project.title || 'Judul Video Menarik';
+                        const prompt = `Buatkan gambar cover thumbnail vertikal ${project.aspectRatio} gaya "${project.thumbnail.chatgptStyleId}" dengan teks headline super mencolok "${hook}". Warna dominan biru kobalt & kontras tinggi, kualitas profesional untuk Reels/TikTok/Shorts.`;
+                        try {
+                          await navigator.clipboard.writeText(prompt);
+                          onNotify('Prompt cover ChatGPT berhasil disalin!');
+                        } catch {
+                          onNotify('Salin prompt gagal — coba klik Buka ChatGPT.');
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white border border-blue-200 text-blue-800 text-[11px] font-bold hover:bg-blue-100"
+                    >
+                      Salin prompt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const hook = project.thumbnail.headlineOverride || project.title || 'Judul Video Menarik';
+                        const prompt = `Buatkan gambar cover thumbnail vertikal ${project.aspectRatio} gaya "${project.thumbnail.chatgptStyleId}" dengan teks headline super mencolok "${hook}". Warna dominan biru kobalt & kontras tinggi.`;
+                        window.open(`https://chatgpt.com/?q=${encodeURIComponent(prompt)}`, '_blank', 'noopener,noreferrer');
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold hover:bg-blue-700"
+                    >
+                      Kirim ke ChatGPT
+                    </button>
                     <button
                       type="button"
                       onClick={() => customCoverRef.current?.click()}

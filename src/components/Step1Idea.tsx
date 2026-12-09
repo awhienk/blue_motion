@@ -75,28 +75,33 @@ export function Step1LeftPanel({
     project.customSceneCount ?? Math.max(4, Math.round(project.targetDurationSec / 4));
   const avgSec = (project.targetDurationSec / Math.max(1, estimatedScenes)).toFixed(1);
 
-  const handlePhotoFiles = (files: FileList | null) => {
+  const handlePhotoFiles = async (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
     const remaining = Math.max(0, 8 - project.photos.length);
-    const slice = Array.from(files).slice(0, remaining);
-    slice.forEach((file, idx) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const nextNum = project.photos.length + idx + 1;
-        onUpdateProject({
-          photos: [
-            ...project.photos,
-            {
-              id: uid('foto'),
-              tag: `foto${nextNum}`,
-              name: file.name,
-              dataUrl: String(reader.result || ''),
-              description: file.name.replace(/\.[^.]+$/, ''),
-            },
-          ],
-        });
-      };
-      reader.readAsDataURL(file);
+    const slice = Array.from(files)
+      .filter((f) => f.type.startsWith('image/'))
+      .slice(0, remaining);
+    if (!slice.length) return;
+
+    const readOne = (file: File, idx: number) =>
+      new Promise<Project['photos'][number]>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const nextNum = project.photos.length + idx + 1;
+          resolve({
+            id: uid('foto'),
+            tag: `foto${nextNum}`,
+            name: file.name,
+            dataUrl: String(reader.result || ''),
+            description: file.name.replace(/\.[^.]+$/, ''),
+          });
+        };
+        reader.readAsDataURL(file);
+      });
+
+    const newPhotos = await Promise.all(slice.map((f, idx) => readOne(f, idx)));
+    onUpdateProject({
+      photos: [...project.photos, ...newPhotos],
     });
   };
 

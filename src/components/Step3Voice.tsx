@@ -281,7 +281,7 @@ export function Step3LeftPanel({
           <span>{generating ? 'Membuat suara...' : `Generate suara ${selectedVoice.id}`}</span>
         </button>
 
-        {/* BYO Universal API Key Accordion */}
+        {/* Gemini TTS API Key Accordion */}
         <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
           <button
             type="button"
@@ -290,28 +290,29 @@ export function Step3LeftPanel({
           >
             <span className="inline-flex items-center gap-1.5">
               <KeyRound className="w-3.5 h-3.5 text-blue-600" />
-              Pakai API Key / URL sendiri
+              Pakai Gemini API Key sendiri
             </span>
             <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${apiKeyOpen ? 'rotate-180' : ''}`} />
           </button>
           {apiKeyOpen && (
             <div className="p-2.5 pt-2 border-t border-slate-100 space-y-2">
               <input
-                type="url"
-                value={settings.apiBaseUrl}
-                onChange={(e) => onUpdateSettings({ apiBaseUrl: e.target.value })}
-                placeholder="https://router.ariaseta.com/v1"
-                className="w-full px-2.5 py-1.5 text-xs font-mono-code bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-500"
-              />
-              <input
                 type="password"
-                value={settings.apiKey}
-                onChange={(e) => onUpdateSettings({ apiKey: e.target.value })}
-                placeholder="Tempel API Key (sk-... / AIza...)"
+                value={settings.geminiApiKey || settings.apiKey}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onUpdateSettings({
+                    geminiApiKey: val,
+                    apiKey: val,
+                    apiMode: 'gemini-native',
+                    apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+                  });
+                }}
+                placeholder="Tempel Google Gemini API Key (AIzaSy...)"
                 className="w-full px-2.5 py-1.5 text-xs font-mono-code bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-500"
               />
               <p className="text-[10px] text-slate-500 leading-relaxed">
-                Mendukung endpoint OpenAI-compatible (<code className="font-mono-code">/audio/speech</code>) maupun Google Gemini TTS. Key hanya disimpan lokal di browser Anda.
+                Khusus untuk suara narator <strong>Gemini TTS</strong> (<code className="font-mono-code">gemini-2.5-flash-preview-tts</code>). Kunci hanya disimpan lokal di browser Anda.
               </p>
             </div>
           )}
@@ -567,22 +568,28 @@ export function Step3CenterStage({
           </div>
         </div>
 
-        {/* 4-Item Verification Checklist */}
+        {/* 4-Item Honest Verification Checklist */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {[
-            'Suara dibuat',
-            'Didengar AI kata per kata',
-            'Jeda asli dipertahankan',
-            `Scene pas suara (${project.scenes.length} scene)`,
-          ].map((label) => (
+            { label: 'Suara dibuat', ok: Boolean(project.audio.audioDataUrl) },
+            { label: 'Didengar AI kata per kata', ok: Boolean(project.audio.synced && project.audio.audioDataUrl) },
+            { label: 'Jeda asli dipertahankan', ok: Boolean(project.audio.synced && project.audio.audioDataUrl) },
+            { label: `Scene pas suara (${project.scenes.length} scene)`, ok: Boolean(project.audio.synced && project.scenes.length > 0) },
+          ].map((item) => (
             <div
-              key={label}
-              className="bg-white border border-blue-100 rounded-xl px-3 py-2.5 flex items-center gap-2 text-xs font-bold text-slate-800 shadow-xs"
+              key={item.label}
+              className={`bg-white border rounded-xl px-3 py-2.5 flex items-center gap-2 text-xs font-bold shadow-xs ${
+                item.ok ? 'border-emerald-200 text-slate-800' : 'border-slate-200 text-slate-400'
+              }`}
             >
-              <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 text-[11px]">
-                ✓
+              <span
+                className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 text-[11px] ${
+                  item.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                {item.ok ? '✓' : '•'}
               </span>
-              <span className="truncate">{label}</span>
+              <span className="truncate">{item.label}</span>
             </div>
           ))}
         </div>
@@ -670,6 +677,11 @@ export function Step3CenterStage({
                   key={sceneIdx}
                   onPointerDown={(e) => {
                     e.stopPropagation();
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
                     setDraggingCutIdx(sceneIdx);
                   }}
                   title={`Geser batas potong Scene ${sceneIdx + 1} (${formatTimeClock(cutSec)})`}

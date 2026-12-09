@@ -747,14 +747,42 @@ function deleteProject(idToken, projectId) {
   return withScriptLock(function () {
     var ctx = ensureApprovedSession(idToken);
     var safeId = String(projectId || '').replace(/[^\w\-]/g, '');
-    var fileName = 'proj_' + safeId + '.satset.json';
-
-    var file = findFileInFolder(ctx.folder, fileName);
-    if (file) {
-      file.setTrashed(true);
+    if (!safeId) {
+      return { ok: false, message: 'ID proyek tidak valid.' };
     }
 
     var index = readJsonFile(ctx.folder, INDEX_FILENAME, []);
+    var targetMeta = null;
+    for (var i = 0; i < index.length; i++) {
+      if (index[i].id === safeId) {
+        targetMeta = index[i];
+        break;
+      }
+    }
+
+    if (
+      targetMeta &&
+      targetMeta.ownerEmail &&
+      String(targetMeta.ownerEmail).toLowerCase() !== ctx.tokenUser.email &&
+      ctx.userRecord.role !== 'Admin'
+    ) {
+      return { ok: false, message: 'Anda tidak memiliki izin menghapus proyek milik akun lain.' };
+    }
+
+    // Trash all matching project JSON files in the folder
+    var fileName = 'proj_' + safeId + '.satset.json';
+    var files = ctx.folder.getFilesByName(fileName);
+    while (files.hasNext()) {
+      files.next().setTrashed(true);
+    }
+    if (targetMeta && targetMeta.driveFileId) {
+      try {
+        DriveApp.getFileById(targetMeta.driveFileId).setTrashed(true);
+      } catch (err) {
+        // Already trashed or removed
+      }
+    }
+
     var next = index.filter(function (item) {
       return item.id !== safeId;
     });
@@ -763,7 +791,7 @@ function deleteProject(idToken, projectId) {
 
     return {
       ok: true,
-      message: 'Proyek berhasil dihapus dari Google Drive.',
+      message: 'Proyek berhasil dihapus dari Google Drive & Sheets.',
     };
   });
 }

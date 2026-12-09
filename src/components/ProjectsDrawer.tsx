@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   Cloud,
   Copy,
@@ -12,7 +12,39 @@ import {
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import type { Project, StyleDefinition } from '../data/types';
+import { renderProjectFrame } from '../engine/canvasRenderer';
 import { formatDateApp, formatRelativeTimeId } from '../utils/formatters';
+
+/** Live miniature rendered thumbnail of scene 1 for each project card (matching SatsetMotion) */
+const ProjectCardThumb = memo(function ProjectCardThumb({
+  project,
+  style,
+}: {
+  project: Project;
+  style: StyleDefinition;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderProjectFrame(ctx, canvas.width, canvas.height, project, style, 1.4, {
+      overrideSceneIndex: 0,
+      suppressThumbnail: true,
+    });
+  }, [project.id, project.styleId, project.scenes[0]?.narration, project.scenes[0]?.code, style]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={88}
+      height={112}
+      className="w-11 h-14 rounded-lg shrink-0 object-cover border border-slate-900/15 bg-slate-900 shadow-xs"
+    />
+  );
+});
 
 interface ProjectsDrawerProps {
   projects: Project[];
@@ -57,7 +89,9 @@ export function ProjectsDrawer({
   const confirmDelete = async (p: Project) => {
     const res = await Swal.fire({
       title: 'Hapus proyek ini?',
-      text: `Proyek "${p.title}" akan dihapus dari penyimpanan browser. Pastikan sudah menyimpan cadangan .satset.json jika masih dibutuhkan.`,
+      text: driveConnected
+        ? `Proyek "${p.title}" akan dihapus permanen dari browser dan Google Drive. Simpan cadangan .satset.json dulu jika masih dibutuhkan.`
+        : `Proyek "${p.title}" akan dihapus dari penyimpanan browser. Simpan cadangan .satset.json dulu jika masih dibutuhkan.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Ya, Hapus',
@@ -172,21 +206,8 @@ export function ProjectsDrawer({
               }`}
             >
               <div className="flex items-start gap-2.5">
-                {/* Mini Style Preview Tile */}
-                <div
-                  className="w-11 h-14 rounded-lg shrink-0 relative overflow-hidden border border-slate-900/10 flex flex-col justify-between p-1"
-                  style={{
-                    background: `linear-gradient(145deg, ${style.render.bgPrimary}, ${style.render.bgSecondary})`,
-                  }}
-                >
-                  <span className="self-start text-[9px] font-extrabold px-1 py-0.2 rounded bg-slate-900/75 text-white">
-                    {style.mode}
-                  </span>
-                  <div
-                    className="h-1.5 rounded-full w-4/5"
-                    style={{ backgroundColor: style.render.accent }}
-                  />
-                </div>
+                {/* Live Miniature Scene 1 Preview Thumbnail */}
+                <ProjectCardThumb project={p} style={style} />
 
                 {/* Metadata */}
                 <div className="min-w-0 flex-1">
@@ -232,7 +253,8 @@ export function ProjectsDrawer({
                 <button
                   type="button"
                   title="Ganti nama proyek"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setEditingId(p.id);
                     setDraftName(p.title);
                   }}
@@ -243,7 +265,10 @@ export function ProjectsDrawer({
                 <button
                   type="button"
                   title="Duplikat proyek"
-                  onClick={() => onDuplicateProject(p.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDuplicateProject(p.id);
+                  }}
                   className="p-1.5 rounded-lg text-slate-500 hover:text-blue-700 hover:bg-blue-100/70 transition-colors"
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -251,7 +276,10 @@ export function ProjectsDrawer({
                 <button
                   type="button"
                   title="Simpan proyek ke file (.satset.json)"
-                  onClick={() => onExportProjectJson(p)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onExportProjectJson(p);
+                  }}
                   className="p-1.5 rounded-lg text-slate-500 hover:text-sky-700 hover:bg-sky-100/70 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -259,7 +287,10 @@ export function ProjectsDrawer({
                 <button
                   type="button"
                   title="Hapus proyek"
-                  onClick={() => confirmDelete(p)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    confirmDelete(p);
+                  }}
                   className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />

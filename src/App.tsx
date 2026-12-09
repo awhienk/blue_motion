@@ -165,7 +165,9 @@ export default function App() {
   const [customStyles, setCustomStyles] = useState<StyleDefinition[]>(loadInitialCustomStyles);
   const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
 
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1200 : true
+  );
   const [styleGalleryOpen, setStyleGalleryOpen] = useState(false);
   const [customStyleOpen, setCustomStyleOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -289,12 +291,17 @@ export default function App() {
   };
 
   const handleDuplicateProject = (id: string) => {
+    if (projects.length >= 20) {
+      showToast('Batas 20 proyek tercapai. Hapus proyek lama terlebih dahulu sebelum menduplikasi.');
+      return;
+    }
     const src = projects.find((p) => p.id === id);
     if (!src) return;
     const now = getDatabaseTimestamp();
     const dup: Project = {
       ...JSON.parse(JSON.stringify(src)),
       id: uid('proj'),
+      driveFileId: undefined,
       title: `${src.title} (Salinan)`,
       createdAt: now,
       updatedAt: now,
@@ -318,6 +325,10 @@ export default function App() {
   };
 
   const handleImportProjectJson = async (file: File) => {
+    if (projects.length >= 20) {
+      showToast('Batas 20 proyek tercapai. Hapus proyek lama terlebih dahulu sebelum mengimpor.');
+      return;
+    }
     try {
       const text = await file.text();
       const result = parseSatsetProjectFile(text, file.name);
@@ -360,23 +371,54 @@ export default function App() {
     }
   };
 
-  const handleDeleteProject = (id: string) => {
-    setProjects((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (next.length === 0) {
-        const fresh = createStarterProject();
-        setActiveProjectId(fresh.id);
-        return [fresh];
-      }
-      if (id === activeProjectId) {
-        setActiveProjectId(next[0].id);
-      }
-      return next;
-    });
-    if (session && !session.isDemoMode && settings.driveBackendUrl.trim()) {
-      deleteProjectFromDrive(settings.driveBackendUrl, session, id).catch(() => {});
+  const handleDeleteProject = async (id: string) => {
+    const target = projects.find((p) => p.id === id);
+    const remaining = projects.filter((p) => p.id !== id);
+
+    // Compute next state cleanly outside React state updaters (StrictMode-safe!)
+    let nextList: Project[];
+    let nextActiveId: string;
+    let deletedLast = false;
+
+    if (remaining.length === 0) {
+      const freshBlank = createBlankProject(
+        0,
+        settings.globalLogoDataUrl,
+        settings.globalCtaNotes
+      );
+      nextList = [freshBlank];
+      nextActiveId = freshBlank.id;
+      deletedLast = true;
+    } else {
+      nextList = remaining;
+      nextActiveId = id === activeProjectId ? remaining[0].id : activeProjectId;
     }
-    showToast('Proyek telah dihapus.');
+
+    setProjects(nextList);
+    setActiveProjectId(nextActiveId);
+
+    const titleLabel = target?.title ? `"${target.title}"` : 'Proyek';
+    if (session && !session.isDemoMode && settings.driveBackendUrl.trim()) {
+      const res = await deleteProjectFromDrive(settings.driveBackendUrl, session, id);
+      if (res.ok) {
+        showToast(
+          deletedLast
+            ? `${titleLabel} dihapus dari Google Drive & lokal. Proyek kosong baru siap dipakai.`
+            : `${titleLabel} berhasil dihapus dari Google Drive & lokal.`
+        );
+      } else {
+        showToast(
+          `${titleLabel} dihapus di lokal, namun gagal dihapus di Google Drive: ${res.message}`
+        );
+      }
+      return;
+    }
+
+    showToast(
+      deletedLast
+        ? `${titleLabel} dihapus. Proyek kosong baru siap dipakai.`
+        : `${titleLabel} berhasil dihapus.`
+    );
   };
 
   // Google Auth & Google Drive Cloud Project Sync Handlers

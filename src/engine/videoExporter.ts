@@ -14,9 +14,72 @@ export interface ExportProgress {
 }
 
 /**
+ * Decode and mix project Voiceover + BGM (looped) into a single stereo 48kHz AudioBuffer
+ * so exported MP4/WebM files include crystal-clear synchronized sound.
+ */
+async function buildMixedAudioBuffer(
+  project: Project,
+  totalDuration: number
+): Promise<AudioBuffer | null> {
+  const hasVoice = Boolean(project.audio.audioDataUrl && project.audio.voiceVolume > 0);
+  const hasBgm = Boolean(project.audio.bgmDataUrl && project.audio.bgmVolume > 0);
+  if (!hasVoice && !hasBgm) return null;
+
+  try {
+    const sampleRate = 48000;
+    const totalSamples = Math.max(sampleRate, Math.ceil(totalDuration * sampleRate));
+    const offline = new OfflineAudioContext(2, totalSamples, sampleRate);
+
+    const decodeSource = async (dataUrl: string): Promise<AudioBuffer | null> => {
+      try {
+        const res = await fetch(dataUrl);
+        const arrBuf = await res.arrayBuffer();
+        return await offline.decodeAudioData(arrBuf);
+      } catch {
+        return null;
+      }
+    };
+
+    let addedAny = false;
+
+    if (hasVoice && project.audio.audioDataUrl) {
+      const voiceBuf = await decodeSource(project.audio.audioDataUrl);
+      if (voiceBuf) {
+        const src = offline.createBufferSource();
+        src.buffer = voiceBuf;
+        const gain = offline.createGain();
+        gain.gain.value = Math.max(0, Math.min(1.5, project.audio.voiceVolume / 100));
+        src.connect(gain).connect(offline.destination);
+        src.start(0);
+        addedAny = true;
+      }
+    }
+
+    if (hasBgm && project.audio.bgmDataUrl) {
+      const bgmBuf = await decodeSource(project.audio.bgmDataUrl);
+      if (bgmBuf) {
+        const src = offline.createBufferSource();
+        src.buffer = bgmBuf;
+        src.loop = true;
+        const gain = offline.createGain();
+        gain.gain.value = Math.max(0, Math.min(1, project.audio.bgmVolume / 100));
+        src.connect(gain).connect(offline.destination);
+        src.start(0);
+        addedAny = true;
+      }
+    }
+
+    if (!addedAny) return null;
+    return await offline.startRendering();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Render the entire motion-graphics project to a real downloadable MP4 file
- * directly in the browser using WebCodecs (H.264 + mp4-muxer), with automatic
- * MediaRecorder fallback if WebCodecs H.264 is unsupported.
+ * directly in the browser using WebCodecs (H.264 + AAC via mp4-muxer), with automatic
+ * MediaRecorder (video + mixed audio) fallback if WebCodecs is unsupported.
  */
 export async function exportProjectToMp4(params: {
   project: Project;
@@ -39,11 +102,12 @@ export async function exportProjectToMp4(params: {
     percent: 2,
     currentFrame: 0,
     totalFrames,
-    message: 'Memuat font & aset visual proyek...',
+    message: 'Memuat font, aset visual & mencampur audio proyek...',
   });
 
   await document.fonts.ready;
   await preloadProjectImages(project);
+  const mixedAudio = await buildMixedAudioBuffer(project, totalDuration);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -51,7 +115,6 @@ export async function exportProjectToMp4(params: {
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Kanvas 2D tidak tersedia di browser ini.');
 
-  // Check WebCodecs H.264 support
   const supportsWebCodecs =
     typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
 
@@ -77,6 +140,7 @@ export async function exportProjectToMp4(params: {
           totalFrames,
           codec,
           bitrate,
+          mixedAudio,
           project,
           style,
           onProgress,
@@ -96,6 +160,7 @@ export async function exportProjectToMp4(params: {
     fps,
     totalDuration,
     totalFrames,
+    mixedAudio,
     project,
     style,
     onProgress,
@@ -112,12 +177,43 @@ async function renderWithWebCodecs(params: {
   totalFrames: number;
   codec: string;
   bitrate: number;
+  mixedAudio: AudioBuffer | null;
   project: Project;
   style: StyleDefinition;
   onProgress: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' }> {
-  const { canvas, ctx, width, height, fps, totalFrames, codec, bitrate, project, style, onProgress, signal } = params;
+  const {
+    canvas,
+    ctx,
+    width,
+    height,
+    fps,
+    totalFrames,
+    codec,
+    bitrate,
+    mixedAudio,
+    project,
+    style,
+    onProgress,
+    signal,
+  } = params;
+
+  // Check if WebCodecs AudioEncoder supports AAC (`mp4a.40.2`)
+  let canEncodeAudio = false;
+  if (mixedAudio && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
+    try {
+      const audioSupport = await AudioEncoder.isConfigSupported({
+        codec: 'mp4a.40.2',
+        numberOfChannels: mixedAudio.numberOfChannels,
+        sampleRate: mixedAudio.sampleRate,
+        bitrate: 128_000,
+      });
+      canEncodeAudio = Boolean(audioSupport.supported);
+    } catch {
+      canEncodeAudio = false;
+    }
+  }
 
   const target = new ArrayBufferTarget();
   const muxer = new Muxer({
@@ -127,6 +223,15 @@ async function renderWithWebCodecs(params: {
       width,
       height,
     },
+    ...(canEncodeAudio && mixedAudio
+      ? {
+          audio: {
+            codec: 'aac' as const,
+            numberOfChannels: mixedAudio.numberOfChannels,
+            sampleRate: mixedAudio.sampleRate,
+          },
+        }
+      : {}),
     fastStart: 'in-memory',
   });
 
@@ -167,7 +272,6 @@ async function renderWithWebCodecs(params: {
     encoder.encode(videoFrame, { keyFrame: isKeyFrame });
     videoFrame.close();
 
-    // Yield periodically to prevent UI freeze & handle encoder backpressure
     if (encoder.encodeQueueSize > 12) {
       await new Promise((r) => setTimeout(r, 8));
     } else if (frameIdx % 6 === 0) {
@@ -175,7 +279,7 @@ async function renderWithWebCodecs(params: {
     }
 
     if (frameIdx % 5 === 0 || frameIdx === totalFrames - 1) {
-      const pct = Math.min(94, Math.round(5 + (frameIdx / totalFrames) * 89));
+      const pct = Math.min(90, Math.round(5 + (frameIdx / totalFrames) * 85));
       onProgress({
         phase: 'rendering',
         percent: pct,
@@ -188,14 +292,64 @@ async function renderWithWebCodecs(params: {
 
   onProgress({
     phase: 'muxing',
-    percent: 96,
+    percent: 92,
     currentFrame: totalFrames,
     totalFrames,
-    message: 'Mengemas file video MP4...',
+    message: canEncodeAudio
+      ? 'Menyematkan audio narator & musik ke MP4...'
+      : 'Mengemas file video MP4...',
   });
 
   await encoder.flush();
   encoder.close();
+
+  // Encode & mux AAC audio track if available
+  if (canEncodeAudio && mixedAudio) {
+    try {
+      const audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+        error: () => {
+          // Non-fatal: continue with video track
+        },
+      });
+      audioEncoder.configure({
+        codec: 'mp4a.40.2',
+        numberOfChannels: mixedAudio.numberOfChannels,
+        sampleRate: mixedAudio.sampleRate,
+        bitrate: 128_000,
+      });
+
+      const channels = mixedAudio.numberOfChannels;
+      const sampleRate = mixedAudio.sampleRate;
+      const chunkFrames = 4096;
+      const totalSamples = mixedAudio.length;
+
+      for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+        const count = Math.min(chunkFrames, totalSamples - offset);
+        // Planar Float32 layout (`f32-planar`)
+        const planar = new Float32Array(count * channels);
+        for (let ch = 0; ch < channels; ch++) {
+          const chData = mixedAudio.getChannelData(ch);
+          planar.set(chData.subarray(offset, offset + count), ch * count);
+        }
+        const audioData = new AudioData({
+          format: 'f32-planar',
+          sampleRate,
+          numberOfFrames: count,
+          numberOfChannels: channels,
+          timestamp: Math.round((offset / sampleRate) * 1_000_000),
+          data: planar,
+        });
+        audioEncoder.encode(audioData);
+        audioData.close();
+      }
+      await audioEncoder.flush();
+      audioEncoder.close();
+    } catch {
+      // If browser AAC encoding fails mid-way, finalize video cleanly
+    }
+  }
+
   muxer.finalize();
 
   onProgress({
@@ -203,7 +357,7 @@ async function renderWithWebCodecs(params: {
     percent: 100,
     currentFrame: totalFrames,
     totalFrames,
-    message: 'Video MP4 siap diunduh!',
+    message: canEncodeAudio ? 'Video MP4 + Audio siap diunduh!' : 'Video MP4 siap diunduh!',
   });
 
   return {
@@ -220,17 +374,56 @@ async function renderWithMediaRecorder(params: {
   fps: number;
   totalDuration: number;
   totalFrames: number;
+  mixedAudio: AudioBuffer | null;
   project: Project;
   style: StyleDefinition;
   onProgress: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
-  const { canvas, ctx, width, height, fps, totalDuration, totalFrames, project, style, onProgress, signal } = params;
+  const {
+    canvas,
+    ctx,
+    width,
+    height,
+    fps,
+    totalDuration,
+    totalFrames,
+    mixedAudio,
+    project,
+    style,
+    onProgress,
+    signal,
+  } = params;
 
-  const stream = canvas.captureStream(fps);
-  const mimeCandidates = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm'];
+  const videoStream = canvas.captureStream(fps);
+  const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+
+  // Attach synchronized mixed audio stream to MediaRecorder if audio exists
+  let liveAudioCtx: AudioContext | null = null;
+  let liveSource: AudioBufferSourceNode | null = null;
+  if (mixedAudio) {
+    try {
+      liveAudioCtx = new AudioContext({ sampleRate: mixedAudio.sampleRate });
+      const dest = liveAudioCtx.createMediaStreamDestination();
+      liveSource = liveAudioCtx.createBufferSource();
+      liveSource.buffer = mixedAudio;
+      liveSource.connect(dest);
+      tracks.push(...dest.stream.getAudioTracks());
+    } catch {
+      liveAudioCtx = null;
+      liveSource = null;
+    }
+  }
+
+  const combinedStream = new MediaStream(tracks);
+  const mimeCandidates = [
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5_000_000 });
+  const recorder = new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 5_000_000 });
   const chunks: BlobPart[] = [];
 
   recorder.ondataavailable = (e) => {
@@ -238,10 +431,19 @@ async function renderWithMediaRecorder(params: {
   };
 
   const stopPromise = new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+    recorder.onstop = () => {
+      try {
+        liveSource?.stop();
+        liveAudioCtx?.close().catch(() => {});
+      } catch {
+        // ignore
+      }
+      resolve(new Blob(chunks, { type: mimeType }));
+    };
   });
 
   recorder.start();
+  liveSource?.start(0);
   const startMs = performance.now();
 
   await new Promise<void>((resolve, reject) => {
@@ -262,7 +464,7 @@ async function renderWithMediaRecorder(params: {
         percent: Math.min(96, Math.round(5 + (elapsedSec / totalDuration) * 90)),
         currentFrame,
         totalFrames,
-        message: `Merekam video real-time (${elapsedSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
+        message: `Merekam video + audio (${elapsedSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
       });
       requestAnimationFrame(tick);
     };
@@ -275,7 +477,7 @@ async function renderWithMediaRecorder(params: {
     percent: 100,
     currentFrame: totalFrames,
     totalFrames,
-    message: 'Video selesai dirender!',
+    message: 'Video + Audio selesai dirender!',
   });
 
   return {
