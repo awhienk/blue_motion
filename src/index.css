@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  --brand-primary: #1d4ed8;
+  --brand-primary-hover: #1e40af;
+  --brand-sky: #0284c7;
+  --brand-tint: #eff6ff;
+  --brand-border: #bfdbfe;
+  --surface-canvas: #eef4fc;
+  --surface-panel: #ffffff;
+  --ink-primary: #0f172a;
+  --ink-muted: #475569;
+  --scrollbar-thumb: #93c5fd;
+  --scrollbar-track: #f1f5f9;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--ink-primary);
+  }
+
+  .font-mono-code {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+  }
+}
+
+/* Studio Blueprint Dot Grid */
+.studio-dot-grid {
+  background-color: #f0f6ff;
+  background-image: radial-gradient(#cbd5e1 1.15px, transparent 1.15px);
+  background-size: 20px 20px;
+}
+
+/* Modern Scrollbar Styling with Legacy WebKit Fallback (Modern Web Guidance) */
+.studio-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .studio-scroll {
+    scrollbar-width: auto;
+  }
+  .studio-scroll::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  .studio-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .studio-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Native Modal Dialog Best Practices (Modern Web Guidance) */
+dialog.studio-dialog {
+  margin: auto;
+  padding: 0;
+  border: 1px solid #dbeafe;
+  border-radius: 1.25rem;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 25px 60px -12px rgba(15, 23, 42, 0.28);
+  max-width: min(94vw, 1120px);
+  max-height: 90vh;
+}
+
+dialog.studio-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.studio-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.52);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Accessible Tab Indicator (Shape + Color per WCAG 1.4.1) */
+[role="tab"] {
+  position: relative;
+}
+
+[role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0 8px;
+  border-block-end: 3px solid var(--brand-primary);
+  border-radius: 9999px;
+}
+
+/* Range Input Blue Accent */
+input[type="range"] {
+  accent-color: #2563eb;
+}
