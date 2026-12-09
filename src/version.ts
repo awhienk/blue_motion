@@ -6,6 +6,16 @@ export const APP_BUILD_TIME = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_
 
 export const APP_CHANGELOG: { version: string; date: string; notes: string[] }[] = [
   {
+    version: 'v1.5.1',
+    date: '09/12/2026',
+    notes: [
+      'Perbaikan kontras otomatis teks di atas kartu putih/terang (Roblox 3D, Pop Ceria, dll.).',
+      'Posisi kartu visual & avatar Roblox 3D kini tidak lagi bertumpukan; HUD Obby dipindah ke kiri atas agar rapi dengan watermark.',
+      'Menghilangkan bocoran arahan internal (visualNote) pada tampilan video & merapikan latar Hook Cover 0,5 detik.',
+      'Fallback otomatis ke mode demo bila Gemini API Key tidak valid + judul proyek pengguna tidak lagi tertimpa saat memilih ide.',
+    ],
+  },
+  {
     version: 'v1.5.0',
     date: '09/12/2026',
     notes: [

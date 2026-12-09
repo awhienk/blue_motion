@@ -513,37 +513,57 @@ export default function App() {
     try {
       const targetStep = activeProject.startMode === 'topic' ? 'ideas' : 'script';
       const pkg = buildPromptForStep(activeProject, targetStep);
+      const validKey = (settings.geminiApiKey || settings.apiKey || '').trim();
+      const canCallGemini = validKey.startsWith('AIza');
 
-      if (settings.apiKey.trim()) {
-        const raw = await callUniversalAiJson(settings, pkg.promptText);
-        if (targetStep === 'ideas') {
-          const ideas = parseIdeasResponse(raw);
-          updateProject({ ideas, selectedIdeaId: ideas[0]?.id || null });
-          showToast(`${ideas.length} pilihan ide berhasil dibuat oleh AI!`);
-        } else {
-          const scenes = parseScenesResponse(raw);
-          updateProject({
-            scenes,
-            activeStep: 2,
-            audio: { ...activeProject.audio, sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)) },
-          });
-          showToast(`Naskah ${scenes.length} scene berhasil disusun oleh AI!`);
+      if (canCallGemini) {
+        try {
+          const raw = await callUniversalAiJson(
+            {
+              ...settings,
+              apiMode: 'gemini-native',
+              apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+              apiKey: validKey,
+              apiModel: 'gemini-2.5-flash',
+            },
+            pkg.promptText
+          );
+          if (targetStep === 'ideas') {
+            const ideas = parseIdeasResponse(raw);
+            updateProject({ ideas, selectedIdeaId: ideas[0]?.id || null });
+            showToast(`${ideas.length} pilihan ide berhasil dibuat oleh AI!`);
+          } else {
+            const scenes = parseScenesResponse(raw);
+            updateProject({
+              scenes,
+              activeStep: 2,
+              audio: { ...activeProject.audio, sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)) },
+            });
+            showToast(`Naskah ${scenes.length} scene berhasil disusun oleh AI!`);
+          }
+          return;
+        } catch {
+          // Graceful fallback to local generator so invalid/expired key never deadlocks the user!
         }
+      }
+
+      if (targetStep === 'ideas') {
+        const count = activeProject.customSceneCount || Math.max(5, Math.round(activeProject.targetDurationSec / 4.5));
+        const ideas = generateLocalIdeas(activeProject.topicInput || activeProject.title, count);
+        updateProject({ ideas, selectedIdeaId: ideas[0]?.id || null });
+        showToast(
+          validKey && !canCallGemini
+            ? `${ideas.length} ide dibuat (Mode Demo — periksa Gemini API Key di Pengaturan).`
+            : `${ideas.length} pilihan ide dibuat! Klik salah satu ide untuk langsung jadi naskah.`
+        );
       } else {
-        if (targetStep === 'ideas') {
-          const count = activeProject.customSceneCount || Math.max(5, Math.round(activeProject.targetDurationSec / 4.5));
-          const ideas = generateLocalIdeas(activeProject.topicInput || activeProject.title, count);
-          updateProject({ ideas, selectedIdeaId: ideas[0]?.id || null });
-          showToast(`${ideas.length} pilihan ide dibuat (Mode Demo). Klik salah satu ide untuk langsung jadi naskah!`);
-        } else {
-          const scenes = generateLocalScenes(activeProject);
-          updateProject({
-            scenes,
-            activeStep: 2,
-            audio: { ...activeProject.audio, sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)) },
-          });
-          showToast(`Naskah ${scenes.length} scene siap di Langkah 2!`);
-        }
+        const scenes = generateLocalScenes(activeProject);
+        updateProject({
+          scenes,
+          activeStep: 2,
+          audio: { ...activeProject.audio, sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)) },
+        });
+        showToast(`Naskah ${scenes.length} scene siap di Langkah 2!`);
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Gagal menghubungi endpoint AI.');
@@ -554,32 +574,56 @@ export default function App() {
 
   const handleSelectIdea = async (idea: IdeaCandidate) => {
     if (!activeProject) return;
+    const isDefaultTitle =
+      !activeProject.title.trim() || /^Proyek Animasi #\d+$/i.test(activeProject.title.trim());
+    const nextTitle = isDefaultTitle ? idea.title : activeProject.title;
+    const shortHeadline = (isDefaultTitle ? idea.title : activeProject.title)
+      .slice(0, 42)
+      .toUpperCase();
+    const cleanTopic = activeProject.topicInput.trim() || idea.title;
+
     updateProject({
       selectedIdeaId: idea.id,
-      title: idea.title,
-      topicInput: `${idea.title} — ${idea.hook}`,
-      thumbnail: { ...activeProject.thumbnail, headlineOverride: idea.title.toUpperCase() },
+      title: nextTitle,
+      thumbnail: { ...activeProject.thumbnail, headlineOverride: shortHeadline },
     });
 
     setIsGenerating(true);
     try {
       const tempProj: Project = {
         ...activeProject,
-        title: idea.title,
-        topicInput: `${idea.title}. Hook: ${idea.hook}. Sudut pandang: ${idea.angle}`,
+        title: nextTitle,
+        topicInput: cleanTopic,
       };
       let scenes = generateLocalScenes(tempProj);
-      if (settings.apiKey.trim()) {
-        const pkg = buildPromptForStep(tempProj, 'script');
-        const raw = await callUniversalAiJson(settings, pkg.promptText);
-        scenes = parseScenesResponse(raw);
+      const validKey = (settings.geminiApiKey || settings.apiKey || '').trim();
+      if (validKey.startsWith('AIza')) {
+        try {
+          const pkg = buildPromptForStep(
+            { ...tempProj, topicInput: `${idea.title}. Hook: ${idea.hook}` },
+            'script'
+          );
+          const raw = await callUniversalAiJson(
+            {
+              ...settings,
+              apiMode: 'gemini-native',
+              apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+              apiKey: validKey,
+              apiModel: 'gemini-2.5-flash',
+            },
+            pkg.promptText
+          );
+          scenes = parseScenesResponse(raw);
+        } catch {
+          // Keep clean local scenes fallback
+        }
       }
       updateProject({
         selectedIdeaId: idea.id,
-        title: idea.title,
+        title: nextTitle,
         scenes,
         activeStep: 2,
-        thumbnail: { ...activeProject.thumbnail, headlineOverride: idea.title.toUpperCase() },
+        thumbnail: { ...activeProject.thumbnail, headlineOverride: shortHeadline },
         audio: { ...activeProject.audio, sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)) },
       });
       showToast(`Ide "${idea.title}" dijadikan ${scenes.length} scene naskah!`);

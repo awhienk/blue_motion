@@ -150,6 +150,19 @@ export function getSceneAtTime(
   };
 }
 
+function isLightHexSurface(color: string): boolean {
+  const c = color.trim().toLowerCase();
+  if (!c.startsWith('#')) return false;
+  let hex = c.slice(1);
+  if (hex.length === 3) hex = hex.split('').map((ch) => ch + ch).join('');
+  if (hex.length !== 6) return false;
+  const rr = parseInt(hex.slice(0, 2), 16);
+  const gg = parseInt(hex.slice(2, 4), 16);
+  const bb = parseInt(hex.slice(4, 6), 16);
+  const lum = (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
+  return lum > 0.68;
+}
+
 function resolvePalette(project: Project, style: StyleDefinition, scene: SceneItem) {
   const r = { ...style.render };
   if (project.brandColor.enabled && project.brandColor.presetId !== 'auto') {
@@ -175,6 +188,12 @@ function resolvePalette(project: Project, style: StyleDefinition, scene: SceneIt
     r.textColor = '#f8fafc';
     r.mutedColor = '#93c5fd';
     r.dark = true;
+  }
+
+  // Automatic WCAG contrast safeguard: never draw light text on bright white/pastel cards (fixes Roblox 3D, Pop Ceria, etc.)
+  if (isLightHexSurface(r.surface)) {
+    if (isLightHexSurface(r.textColor)) r.textColor = '#0f172a';
+    if (isLightHexSurface(r.mutedColor)) r.mutedColor = '#475569';
   }
   return r;
 }
@@ -728,15 +747,15 @@ function drawStyleBackground(
       ctx.stroke();
       ctx.restore();
 
-      // Roblox Game HUD top badge
+      // Roblox Game HUD badge (top-left so it never crowds the top-right watermark pill)
       ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      roundRectPath(ctx, w - 168 * u, 24 * u, 144 * u, 38 * u, 10 * u);
+      roundRectPath(ctx, 24 * u, 24 * u, 144 * u, 38 * u, 10 * u);
       ctx.fill();
       ctx.fillStyle = '#facc15';
       ctx.font = `800 ${15 * u}px "Fredoka", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('★ OBBY 3D', w - 96 * u, 43 * u);
+      ctx.fillText('★ OBBY 3D', 96 * u, 43 * u);
       break;
     }
 
@@ -1431,9 +1450,13 @@ function drawSceneVisualGraphic(
   const u = Math.min(w, h) / 720;
   const enter = easeOutBack(Math.min(1, localTime / 0.55));
   const cx = w / 2;
-  const stageY = h * 0.42;
-  const cardW = Math.min(w * 0.82, 580 * u);
-  const cardH = Math.min(h * 0.38, 360 * u);
+  const isCharacterFloorStyle =
+    r.pattern === 'roblox3d' || r.pattern === 'voxel3d' || r.pattern === 'lego3d';
+  const stageY = isCharacterFloorStyle ? h * 0.28 : h * 0.42;
+  const cardW = Math.min(w * 0.84, 580 * u);
+  const cardH = isCharacterFloorStyle
+    ? Math.min(h * 0.26, 270 * u)
+    : Math.min(h * 0.38, 360 * u);
 
   // If scene has an attached project photo, render Photo Showcase card!
   const photo = scene.photoId ? project.photos.find((p) => p.id === scene.photoId) : null;
@@ -1790,10 +1813,11 @@ function drawSceneVisualGraphic(
       roundRectPath(ctx, -lineW / 2, 16 * u, lineW, 8 * u, 999);
       ctx.fill();
 
-      // Visual cue caption inside card
+      // Viewer-facing concise excerpt from narration (NEVER leak internal director visualNote!)
       ctx.fillStyle = r.mutedColor;
       ctx.font = `600 ${17 * u}px "Plus Jakarta Sans", sans-serif`;
-      const subLines = wrapTextLines(ctx, scene.visualNote || scene.narration, cardW - 72 * u).slice(0, 2);
+      const excerpt = scene.narration.length > 88 ? `${scene.narration.slice(0, 86)}…` : scene.narration;
+      const subLines = wrapTextLines(ctx, excerpt, cardW - 72 * u).slice(0, 2);
       subLines.forEach((ln, idx) => {
         ctx.fillText(ln, 0, 56 * u + idx * 26 * u);
       });
@@ -2300,27 +2324,29 @@ export function renderProjectFrame(
     drawStyleBackground(ctx, w, h, timeSec, r, speed);
   }
 
-  ctx.save();
-  applyTransitionTransform(ctx, w, h, project.transition, localTime, index);
-  applyCameraTransform(ctx, w, h, scene.camera, progress, localTime, index);
+  if (!showHookThumb) {
+    ctx.save();
+    applyTransitionTransform(ctx, w, h, project.transition, localTime, index);
+    applyCameraTransform(ctx, w, h, scene.camera, progress, localTime, index);
 
-  let renderedByCode = false;
-  if (hasCustomSatsetCode && scene.code) {
-    renderedByCode = runSatsetSceneCode(
-      ctx,
-      w,
-      h,
-      scene.code,
-      localTime,
-      scene.duration,
-      project.subtitle.font || r.font,
-      options?.onSfx
-    );
+    let renderedByCode = false;
+    if (hasCustomSatsetCode && scene.code) {
+      renderedByCode = runSatsetSceneCode(
+        ctx,
+        w,
+        h,
+        scene.code,
+        localTime,
+        scene.duration,
+        project.subtitle.font || r.font,
+        options?.onSfx
+      );
+    }
+    if (!renderedByCode) {
+      drawSceneVisualGraphic(ctx, w, h, project, scene, index, localTime, progress, r);
+    }
+    ctx.restore();
   }
-  if (!renderedByCode) {
-    drawSceneVisualGraphic(ctx, w, h, project, scene, index, localTime, progress, r);
-  }
-  ctx.restore();
 
   if (showHookThumb) {
     drawThumbnailOverlay(ctx, w, h, project);
