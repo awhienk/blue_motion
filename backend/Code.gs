@@ -87,6 +87,53 @@ function sanitizeSheetCell(val) {
 }
 
 /**
+ * Membaca daftar Users dengan sinkronisasi 2-arah:
+ * Jika tab `Users` di Google Sheets ada & berisi data, perubahan manual Admin di Sheet
+ * (mis. mengubah kolom Status: Pending -> Approved atau Role: User -> Admin) langsung terbaca!
+ * Jika Sheet kosong/belum terhubung, fallback ke file `birumotion_users.json` di Google Drive.
+ */
+function normalizeRole(val) {
+  return String(val || '').trim().toLowerCase() === 'admin' ? 'Admin' : 'User';
+}
+
+function normalizeStatus(val) {
+  var s = String(val || '').trim().toLowerCase();
+  if (s === 'approved' || s === 'disetujui' || s === 'aktif' || s === 'active') return 'Approved';
+  if (s === 'blocked' || s === 'diblokir' || s === 'ditolak' || s === 'nonaktif') return 'Blocked';
+  return 'Pending';
+}
+
+function loadUsers(folder) {
+  var ss = getTargetSpreadsheet();
+  if (ss) {
+    var sheet = ss.getSheetByName('Users');
+    if (sheet && sheet.getLastRow() >= 2) {
+      var values = sheet.getDataRange().getDisplayValues();
+      var parsed = [];
+      for (var i = 1; i < values.length; i++) {
+        var row = values[i];
+        var email = String(row[1] || '').trim().toLowerCase();
+        if (!email || email.indexOf('@') === -1) continue;
+        parsed.push({
+          id: String(row[0] || '').trim() || 'usr_' + Utilities.getUuid().slice(0, 8),
+          email: email,
+          name: String(row[2] || email.split('@')[0]).trim(),
+          role: normalizeRole(row[3]),
+          status: normalizeStatus(row[4]),
+          picture: String(row[5] || '').trim(),
+          createdAt: String(row[6] || getSpreadsheetTimestamp()).trim(),
+          lastLoginAt: String(row[7] || '-').trim(),
+        });
+      }
+      if (parsed.length > 0) {
+        return parsed;
+      }
+    }
+  }
+  return readJsonFile(folder, USERS_FILENAME, []);
+}
+
+/**
  * Menyelaraskan array Users ke tab `Users` di Google Sheets secara batch (single setValues).
  */
 function syncUsersToSheet(users) {
@@ -160,7 +207,7 @@ function setupDatabase() {
     .trim()
     .toLowerCase();
 
-  var users = readJsonFile(folder, USERS_FILENAME, []);
+  var users = loadUsers(folder);
   if (adminEmail) {
     var existing = users.filter(function (u) {
       return String(u.email || '').toLowerCase() === adminEmail;
@@ -354,7 +401,7 @@ function verifyIdTokenWithGoogle(idToken) {
 function ensureAdminSession(idToken) {
   var tokenUser = verifyIdTokenWithGoogle(idToken);
   var folder = getTargetDriveFolder();
-  var users = readJsonFile(folder, USERS_FILENAME, []);
+  var users = loadUsers(folder);
   var found = users.filter(function (u) {
     return String(u.email || '').toLowerCase() === tokenUser.email;
   })[0];
@@ -368,7 +415,7 @@ function ensureAdminSession(idToken) {
 function ensureApprovedSession(idToken) {
   var tokenUser = verifyIdTokenWithGoogle(idToken);
   var folder = getTargetDriveFolder();
-  var users = readJsonFile(folder, USERS_FILENAME, []);
+  var users = loadUsers(folder);
   var found = users.filter(function (u) {
     return String(u.email || '').toLowerCase() === tokenUser.email;
   })[0];
@@ -387,7 +434,7 @@ function verifyGoogleLogin(idToken) {
   return withScriptLock(function () {
     var tokenUser = verifyIdTokenWithGoogle(idToken);
     var folder = getTargetDriveFolder();
-    var users = readJsonFile(folder, USERS_FILENAME, []);
+    var users = loadUsers(folder);
     var adminEmail = String(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '')
       .trim()
       .toLowerCase();
