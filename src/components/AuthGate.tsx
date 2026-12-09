@@ -335,7 +335,7 @@ export function AuthGate({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-700">
-                  URL Web App Google Drive (`backend/Code.gs`)
+                  URL Web App Google Drive (<code className="font-mono-code">backend/Code.gs</code>)
                 </label>
                 <input
                   type="url"

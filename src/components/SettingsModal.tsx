@@ -162,7 +162,7 @@ export function SettingsModal({
                   <p className="text-[11px] leading-relaxed text-blue-900/85">
                     Untuk membuat <strong>Ide, Naskah &amp; Animasi</strong> Anda tetap bisa 100% gratis lewat tombol{' '}
                     <strong>Salin Prompt → Claude / ChatGPT / Gemini</strong>. API Key Gemini di sini digunakan khusus untuk
-                    membuat <strong>Suara Narator AI (`gemini-2.5-flash-preview-tts`, 12 suara Indonesia)</strong> serta opsional
+                    membuat <strong>Suara Narator AI (<code className="font-mono-code">gemini-2.5-flash-preview-tts</code>, 12 suara Indonesia)</strong> serta opsional
                     generate otomatis di dalam aplikasi.
                   </p>
                 </div>
@@ -241,11 +241,11 @@ export function SettingsModal({
               <section className="space-y-4">
                 <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200 text-xs text-sky-950 space-y-1.5">
                   <div className="font-extrabold flex items-center gap-1.5 text-sky-900">
-                    <HardDrive className="w-4 h-4 text-blue-600" /> Penyimpanan Login &amp; Proyek di Google Drive (\$0)
+                    <HardDrive className="w-4 h-4 text-blue-600" /> Penyimpanan Login &amp; Proyek di Google Drive ($0)
                   </div>
                   <p className="text-[11px] leading-relaxed text-sky-900/85">
-                    Daftar akun Google yang disetujui Admin (`birumotion_users.json`) dan seluruh proyek video (`.satset.json`)
-                    disimpan terpusat di 1 folder Google Drive milik Anda lewat `backend/Code.gs`. Lihat langkah lengkap di{' '}
+                    Daftar akun Google yang disetujui Admin (<code className="font-mono-code">birumotion_users.json</code>) dan seluruh proyek video (<code className="font-mono-code">.satset.json</code>)
+                    disimpan terpusat di 1 folder Google Drive milik Anda lewat <code className="font-mono-code">backend/Code.gs</code>. Lihat langkah lengkap di{' '}
                     <strong>Panduan_Instalasi.md</strong>.
                   </p>
                 </div>
@@ -262,13 +262,13 @@ export function SettingsModal({
                     className="w-full px-3 py-2 text-xs font-mono-code bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-xl outline-none"
                   />
                   <p className="text-[11px] text-slate-500">
-                    Bisa diisi di sini atau via Environment Variable Vercel (`VITE_GOOGLE_CLIENT_ID`).
+                    Bisa diisi di sini atau via Environment Variable Vercel (<code className="font-mono-code">VITE_GOOGLE_CLIENT_ID</code>).
                   </p>
                 </div>
 
                 <div className="space-y-1.5">
                   <label className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                    <Cloud className="w-3.5 h-3.5 text-blue-600" /> URL Web App Google Drive Backend (`Code.gs`)
+                    <Cloud className="w-3.5 h-3.5 text-blue-600" /> URL Web App Google Drive Backend (<code className="font-mono-code">Code.gs</code>)
                   </label>
                   <input
                     type="url"
@@ -278,7 +278,7 @@ export function SettingsModal({
                     className="w-full px-3 py-2 text-xs font-mono-code bg-slate-50 focus:bg-white border border-slate-200 focus:border-blue-500 rounded-xl outline-none"
                   />
                   <p className="text-[11px] text-slate-500">
-                    Bisa diisi di sini atau via Environment Variable Vercel (`VITE_DRIVE_BACKEND_URL`).
+                    Bisa diisi di sini atau via Environment Variable Vercel (<code className="font-mono-code">VITE_DRIVE_BACKEND_URL</code>).
                   </p>
                 </div>
 
