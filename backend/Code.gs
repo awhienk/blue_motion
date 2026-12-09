@@ -199,20 +199,45 @@ function syncProjectsIndexToSheet(index) {
 }
 
 /**
+ * Mendukung satu atau banyak Admin Email di Script Property `ADMIN_EMAIL`,
+ * dipisahkan dengan koma (contoh: `admin1@gmail.com, admin2@gmail.com`).
+ */
+function getAdminEmails() {
+  var raw = String(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '');
+  return raw
+    .split(/[,;\n]+/)
+    .map(function (e) {
+      return e.trim().toLowerCase();
+    })
+    .filter(function (e) {
+      return e.length > 0 && e.indexOf('@') !== -1;
+    });
+}
+
+function isSuperAdminEmail(email) {
+  var clean = String(email || '').trim().toLowerCase();
+  return getAdminEmails().indexOf(clean) !== -1;
+}
+
+/**
  * Inisialisasi otomatis Google Drive JSON + Tab Google Sheets (`Users` & `Projects`) + Admin pertama.
  */
 function setupDatabase() {
   var folder = getTargetDriveFolder();
-  var adminEmail = String(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '')
-    .trim()
-    .toLowerCase();
+  var adminEmails = getAdminEmails();
 
   var users = loadUsers(folder);
-  if (adminEmail) {
-    var existing = users.filter(function (u) {
-      return String(u.email || '').toLowerCase() === adminEmail;
-    })[0];
-    if (!existing) {
+  var changed = false;
+
+  adminEmails.forEach(function (adminEmail) {
+    var existingIdx = -1;
+    for (var i = 0; i < users.length; i++) {
+      if (String(users[i].email || '').toLowerCase() === adminEmail) {
+        existingIdx = i;
+        break;
+      }
+    }
+    if (existingIdx === -1) {
       users.push({
         id: 'usr_' + Utilities.getUuid().slice(0, 8),
         email: adminEmail,
@@ -223,9 +248,15 @@ function setupDatabase() {
         createdAt: getSpreadsheetTimestamp(),
         lastLoginAt: '-',
       });
-      writeJsonFile(folder, USERS_FILENAME, users);
+      changed = true;
+    } else if (users[existingIdx].role !== 'Admin' || users[existingIdx].status !== 'Approved') {
+      users[existingIdx].role = 'Admin';
+      users[existingIdx].status = 'Approved';
+      changed = true;
     }
-  } else if (!findFileInFolder(folder, USERS_FILENAME)) {
+  });
+
+  if (changed || !findFileInFolder(folder, USERS_FILENAME)) {
     writeJsonFile(folder, USERS_FILENAME, users);
   }
 
@@ -435,9 +466,8 @@ function verifyGoogleLogin(idToken) {
     var tokenUser = verifyIdTokenWithGoogle(idToken);
     var folder = getTargetDriveFolder();
     var users = loadUsers(folder);
-    var adminEmail = String(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '')
-      .trim()
-      .toLowerCase();
+    var adminEmails = getAdminEmails();
+    var isSuperAdmin = isSuperAdminEmail(tokenUser.email);
     var now = getSpreadsheetTimestamp();
 
     var idx = -1;
@@ -450,8 +480,7 @@ function verifyGoogleLogin(idToken) {
 
     var record;
     if (idx === -1) {
-      var isFirstAdmin =
-        (adminEmail && tokenUser.email === adminEmail) || (!adminEmail && users.length === 0);
+      var isFirstAdmin = isSuperAdmin || (adminEmails.length === 0 && users.length === 0);
       record = {
         id: 'usr_' + Utilities.getUuid().slice(0, 8),
         email: tokenUser.email,
@@ -468,7 +497,7 @@ function verifyGoogleLogin(idToken) {
       record.name = tokenUser.name || record.name;
       record.picture = tokenUser.picture || record.picture;
       record.lastLoginAt = now;
-      if (adminEmail && tokenUser.email === adminEmail) {
+      if (isSuperAdmin) {
         record.role = 'Admin';
         record.status = 'Approved';
       }
@@ -559,12 +588,9 @@ function updateUserAccess(idToken, targetEmail, patch) {
   return withScriptLock(function () {
     var ctx = ensureAdminSession(idToken);
     var cleanTarget = String(targetEmail || '').trim().toLowerCase();
-    var adminEmail = String(PropertiesService.getScriptProperties().getProperty('ADMIN_EMAIL') || '')
-      .trim()
-      .toLowerCase();
 
-    if (adminEmail && cleanTarget === adminEmail && patch && (patch.status === 'Blocked' || patch.role === 'User')) {
-      return { ok: false, message: 'Admin Utama tidak dapat diblokir atau diturunkan hak aksesnya.' };
+    if (isSuperAdminEmail(cleanTarget) && patch && (patch.status === 'Blocked' || patch.role === 'User')) {
+      return { ok: false, message: 'Admin Utama di Script Properties tidak dapat diblokir atau diturunkan hak aksesnya.' };
     }
 
     var updated = false;
