@@ -6,6 +6,13 @@ export const APP_BUILD_TIME = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_
 
 export const APP_CHANGELOG: { version: string; date: string; notes: string[] }[] = [
   {
+    version: 'v1.5.2',
+    date: '09/12/2026',
+    notes: [
+      'Memperlebar jarak spasi antar kata pada subtitle Pop Tebal / Karaoke agar outline tebal tidak saling menempel.',
+    ],
+  },
+  {
     version: 'v1.5.1',
     date: '09/12/2026',
     notes: [

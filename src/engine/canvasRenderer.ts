@@ -1988,7 +1988,7 @@ function drawSubtitles(
     styleId === 'pop-tebal' ||
     styleId === 'garis-bawah'
   ) {
-    const spaceW = ctx.measureText(' ').width * 1.45;
+    const spaceW = Math.max(ctx.measureText(' ').width * 1.9, fontSize * 0.42) + 6 * u;
     const widths = activeWords.map((word) => ctx.measureText(word).width);
     const totalW = widths.reduce((a, b) => a + b, 0) + spaceW * Math.max(0, activeWords.length - 1);
     let cursorX = -Math.min(maxWidth, totalW) / 2;
