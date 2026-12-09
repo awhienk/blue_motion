@@ -70,12 +70,16 @@ export function AuthGate({
   const [configOpen, setConfigOpen] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
 
-  const clientId = settings.googleClientId.trim();
+  const clientId = settings.googleClientId
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim();
+  const isValidClientIdFormat = clientId.endsWith('.apps.googleusercontent.com');
   const hasDriveBackend = Boolean(settings.driveBackendUrl.trim());
 
-  // Initialize official Google Identity Services (GIS) Sign-In button when clientId is present
+  // Initialize official Google Identity Services (GIS) Sign-In button when clientId is valid
   useEffect(() => {
-    if (session || !clientId) return;
+    if (session || !clientId || !isValidClientIdFormat) return;
     let cancelled = false;
     let tries = 0;
 
@@ -273,7 +277,19 @@ export function AuthGate({
         <div className="p-6 space-y-5">
           {/* Official Google Sign-In Section */}
           <div className="space-y-3 text-center">
-            {clientId ? (
+            {clientId && !isValidClientIdFormat ? (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-left space-y-1.5">
+                <div className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-rose-600" /> Format Google Client ID Tidak Valid
+                </div>
+                <p className="text-[11px] text-rose-800 leading-relaxed">
+                  Nilai saat ini bukan OAuth Client ID Web (harus berakhiran{' '}
+                  <code className="font-mono-code">.apps.googleusercontent.com</code>). Pastikan Anda tidak
+                  salah menyalin Client Secret atau ada huruf yang terpotong — klik{' '}
+                  <strong>Konfigurasi</strong> di bawah untuk memperbaiki.
+                </p>
+              </div>
+            ) : clientId ? (
               <div className="flex flex-col items-center gap-2">
                 <div ref={googleBtnRef} className="min-h-[44px] flex items-center justify-center" />
                 {loading && (

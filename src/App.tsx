@@ -122,14 +122,41 @@ function loadInitialCustomStyles(): StyleDefinition[] {
   return [];
 }
 
+function cleanEnvOrInput(val: unknown): string {
+  return String(val || '')
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim();
+}
+
 function loadInitialSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        ...DEFAULT_SETTINGS,
+        ...saved,
+        googleClientId:
+          cleanEnvOrInput(saved.googleClientId) || cleanEnvOrInput(DEFAULT_SETTINGS.googleClientId),
+        driveBackendUrl:
+          cleanEnvOrInput(saved.driveBackendUrl) || cleanEnvOrInput(DEFAULT_SETTINGS.driveBackendUrl),
+        geminiApiKey:
+          cleanEnvOrInput(saved.geminiApiKey) || cleanEnvOrInput(DEFAULT_SETTINGS.geminiApiKey),
+        apiKey:
+          cleanEnvOrInput(saved.apiKey) || cleanEnvOrInput(DEFAULT_SETTINGS.apiKey),
+      };
+    }
   } catch {
     // ignore
   }
-  return DEFAULT_SETTINGS;
+  return {
+    ...DEFAULT_SETTINGS,
+    googleClientId: cleanEnvOrInput(DEFAULT_SETTINGS.googleClientId),
+    driveBackendUrl: cleanEnvOrInput(DEFAULT_SETTINGS.driveBackendUrl),
+    geminiApiKey: cleanEnvOrInput(DEFAULT_SETTINGS.geminiApiKey),
+    apiKey: cleanEnvOrInput(DEFAULT_SETTINGS.apiKey),
+  };
 }
 
 export default function App() {
