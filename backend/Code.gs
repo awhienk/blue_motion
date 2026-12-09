@@ -28,6 +28,8 @@
 var TIMEZONE = 'Asia/Makassar';
 var USERS_FILENAME = 'birumotion_users.json';
 var INDEX_FILENAME = 'birumotion_projects_index.json';
+var SESSIONS_FILENAME = 'birumotion_sessions.json';
+var SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari cache sesi login aman
 
 function doGet(e) {
   return handleApiRequest(e);
@@ -320,6 +322,8 @@ function handleApiRequest(e) {
       setupDatabase: setupDatabase,
       verifyGoogleLogin: verifyGoogleLogin,
       checkMyStatus: checkMyStatus,
+      checkSession: checkSession,
+      logoutSession: logoutSession,
       listUsers: listUsers,
       preApproveUser: preApproveUser,
       updateUserAccess: updateUserAccess,
@@ -429,9 +433,70 @@ function verifyIdTokenWithGoogle(idToken) {
   };
 }
 
-function ensureAdminSession(idToken) {
-  var tokenUser = verifyIdTokenWithGoogle(idToken);
+/**
+ * Menerbitkan token sesi server (berlaku 7 hari) agar browser tidak perlu menyimpan JWT Google mentah
+ * dan pengguna tetap login lintas refresh halaman!
+ */
+function issueServerSession(folder, email) {
+  var sessions = readJsonFile(folder, SESSIONS_FILENAME, []);
+  var nowMs = Date.now();
+  var cleanEmail = String(email || '').trim().toLowerCase();
+
+  // Bersihkan sesi kedaluwarsa & batasi maks 100 sesi aktif
+  var active = sessions.filter(function (s) {
+    return s && s.token && Number(s.expiresAt || 0) > nowMs;
+  });
+
+  var token = 'bm_sess_' + Utilities.getUuid().replace(/-/g, '') + '_' + Utilities.getUuid().slice(0, 8);
+  var expiresAt = nowMs + SESSION_TTL_MS;
+  active.unshift({
+    token: token,
+    email: cleanEmail,
+    createdAt: getSpreadsheetTimestamp(),
+    expiresAt: expiresAt,
+  });
+
+  if (active.length > 100) active = active.slice(0, 100);
+  writeJsonFile(folder, SESSIONS_FILENAME, active);
+  return { token: token, expiresAt: expiresAt };
+}
+
+/**
+ * Menerima token sesi server (`bm_sess_...`) ATAU Google ID Token JWT.
+ */
+function resolveAuthenticatedUser(folder, token) {
+  var raw = String(token || '').trim();
+  if (!raw) {
+    throw new Error('Sesi login tidak ditemukan. Silakan login ulang.');
+  }
+
+  if (raw.indexOf('bm_sess_') === 0) {
+    var sessions = readJsonFile(folder, SESSIONS_FILENAME, []);
+    var nowMs = Date.now();
+    var matched = null;
+    for (var i = 0; i < sessions.length; i++) {
+      if (sessions[i] && sessions[i].token === raw) {
+        matched = sessions[i];
+        break;
+      }
+    }
+    if (!matched || Number(matched.expiresAt || 0) <= nowMs) {
+      throw new Error('Sesi login sudah berakhir. Silakan masuk ulang dengan akun Google.');
+    }
+    return {
+      email: String(matched.email || '').trim().toLowerCase(),
+      name: '',
+      picture: '',
+      sub: '',
+    };
+  }
+
+  return verifyIdTokenWithGoogle(raw);
+}
+
+function ensureAdminSession(token) {
   var folder = getTargetDriveFolder();
+  var tokenUser = resolveAuthenticatedUser(folder, token);
   var users = loadUsers(folder);
   var found = users.filter(function (u) {
     return String(u.email || '').toLowerCase() === tokenUser.email;
@@ -443,9 +508,9 @@ function ensureAdminSession(idToken) {
   return { tokenUser: tokenUser, folder: folder, users: users, adminRecord: found };
 }
 
-function ensureApprovedSession(idToken) {
-  var tokenUser = verifyIdTokenWithGoogle(idToken);
+function ensureApprovedSession(token) {
   var folder = getTargetDriveFolder();
+  var tokenUser = resolveAuthenticatedUser(folder, token);
   var users = loadUsers(folder);
   var found = users.filter(function (u) {
     return String(u.email || '').toLowerCase() === tokenUser.email;
@@ -507,6 +572,8 @@ function verifyGoogleLogin(idToken) {
     writeJsonFile(folder, USERS_FILENAME, users);
     syncUsersToSheet(users);
 
+    var issued = issueServerSession(folder, record.email);
+
     var pendingCount = users.filter(function (u) {
       return u.status === 'Pending';
     }).length;
@@ -514,6 +581,8 @@ function verifyGoogleLogin(idToken) {
     return {
       ok: true,
       user: record,
+      sessionToken: issued.token,
+      expiresAt: issued.expiresAt,
       pendingCount: record.role === 'Admin' ? pendingCount : 0,
       message:
         record.status === 'Approved'
@@ -525,8 +594,53 @@ function verifyGoogleLogin(idToken) {
   });
 }
 
-function checkMyStatus(idToken) {
-  return verifyGoogleLogin(idToken);
+function checkSession(token) {
+  var folder = getTargetDriveFolder();
+  var tokenUser = resolveAuthenticatedUser(folder, token);
+  var users = loadUsers(folder);
+  var record = users.filter(function (u) {
+    return String(u.email || '').toLowerCase() === tokenUser.email;
+  })[0];
+
+  if (!record) {
+    return { ok: false, message: 'Akun tidak ditemukan. Silakan login ulang.' };
+  }
+
+  if (isSuperAdminEmail(record.email)) {
+    record.role = 'Admin';
+    record.status = 'Approved';
+  }
+
+  var pendingCount = users.filter(function (u) {
+    return u.status === 'Pending';
+  }).length;
+
+  return {
+    ok: true,
+    user: record,
+    pendingCount: record.role === 'Admin' ? pendingCount : 0,
+  };
+}
+
+function logoutSession(token) {
+  return withScriptLock(function () {
+    var raw = String(token || '').trim();
+    if (!raw || raw.indexOf('bm_sess_') !== 0) return { ok: true };
+    var folder = getTargetDriveFolder();
+    var sessions = readJsonFile(folder, SESSIONS_FILENAME, []);
+    var next = sessions.filter(function (s) {
+      return s && s.token !== raw;
+    });
+    writeJsonFile(folder, SESSIONS_FILENAME, next);
+    return { ok: true, message: 'Sesi keluar berhasil.' };
+  });
+}
+
+function checkMyStatus(token) {
+  if (String(token || '').indexOf('bm_sess_') === 0) {
+    return checkSession(token);
+  }
+  return verifyGoogleLogin(token);
 }
 
 function listUsers(idToken) {

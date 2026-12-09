@@ -8,18 +8,93 @@ import type {
 import { getDatabaseTimestamp, uid } from '../utils/formatters';
 
 const DEMO_USERS_KEY = 'birumotion_demo_users_v1';
+const AUTH_CACHE_KEY = 'birumotion_auth_cache_v1';
+const AUTH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 hari
 
 interface GasResponse<T = Record<string, unknown>> {
   ok: boolean;
   message?: string;
   user?: AuthUser;
   users?: AuthUser[];
+  sessionToken?: string;
+  expiresAt?: number;
   pendingCount?: number;
   projects?: Project[];
   driveFileId?: string;
   folderName?: string;
   savedAt?: string;
   data?: T;
+}
+
+/**
+ * Menyimpan cache sesi login aman (hanya menyimpan opaque server session token `bm_sess_...`
+ * atau sesi demo lokal — TIDAK PERNAH menyimpan Google ID Token JWT mentah di localStorage).
+ */
+export function saveCachedSession(session: AuthSession) {
+  try {
+    const isOpaqueOrDemo =
+      session.isDemoMode || session.idToken.startsWith('bm_sess_');
+    const payload = {
+      user: session.user,
+      sessionToken: isOpaqueOrDemo ? session.idToken : '',
+      isDemoMode: session.isDemoMode,
+      pendingCount: session.pendingCount,
+      expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+    };
+    if (!payload.sessionToken) return;
+    localStorage.setItem(AUTH_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadCachedSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(AUTH_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      user?: AuthUser;
+      sessionToken?: string;
+      isDemoMode?: boolean;
+      pendingCount?: number;
+      expiresAt?: number;
+    };
+    if (!parsed?.user || !parsed.sessionToken) return null;
+    if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      localStorage.removeItem(AUTH_CACHE_KEY);
+      return null;
+    }
+    return {
+      user: parsed.user,
+      idToken: parsed.sessionToken,
+      isDemoMode: Boolean(parsed.isDemoMode),
+      pendingCount: Number(parsed.pendingCount || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearCachedSession() {
+  try {
+    localStorage.removeItem(AUTH_CACHE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function logoutFromBackend(
+  driveBackendUrl: string,
+  session: AuthSession | null
+): Promise<void> {
+  clearCachedSession();
+  if (!session || session.isDemoMode || !driveBackendUrl.trim()) return;
+  if (!session.idToken.startsWith('bm_sess_')) return;
+  try {
+    await callGasBackend(driveBackendUrl, 'logoutSession', [session.idToken]);
+  } catch {
+    // non-fatal
+  }
 }
 
 function getDefaultDemoUsers(): AuthUser[] {
@@ -150,14 +225,17 @@ export async function verifyGoogleLoginWithBackend(
     if (!res.ok || !res.user) {
       return { ok: false, message: res.message || 'Gagal memverifikasi login Google.' };
     }
+    const session: AuthSession = {
+      user: res.user,
+      // Prefer opaque 7-day server session token so refresh cache never stores raw Google JWT
+      idToken: res.sessionToken || idToken,
+      isDemoMode: false,
+      pendingCount: res.pendingCount || 0,
+    };
+    saveCachedSession(session);
     return {
       ok: true,
-      session: {
-        user: res.user,
-        idToken,
-        isDemoMode: false,
-        pendingCount: res.pendingCount || 0,
-      },
+      session,
       message: res.message || 'Login Google berhasil!',
     };
   }
@@ -195,14 +273,16 @@ export async function verifyGoogleLoginWithBackend(
   }
 
   const pendingCount = users.filter((u) => u.status === 'Pending').length;
+  const session: AuthSession = {
+    user: found,
+    idToken: `bm_sess_local_${found.email}`,
+    isDemoMode: true,
+    pendingCount: found.role === 'Admin' ? pendingCount : 0,
+  };
+  saveCachedSession(session);
   return {
     ok: true,
-    session: {
-      user: found,
-      idToken,
-      isDemoMode: true,
-      pendingCount: found.role === 'Admin' ? pendingCount : 0,
-    },
+    session,
     message:
       found.status === 'Approved'
         ? `Selamat datang, ${found.name}! (Mode Lokal — isi URL Drive Backend di Pengaturan untuk sinkronisasi online)`
@@ -262,38 +342,49 @@ export function loginAsDemoAccount(preset: 'admin' | 'pending' | 'approved'): Au
   }
 
   const pendingCount = users.filter((u) => u.status === 'Pending').length;
-  return {
+  const session: AuthSession = {
     user: found,
     idToken: `demo-token-${found.email}`,
     isDemoMode: true,
     pendingCount: found.role === 'Admin' ? pendingCount : 0,
   };
+  saveCachedSession(session);
+  return session;
 }
 
 export async function refreshSessionStatus(
   driveBackendUrl: string,
   session: AuthSession
-): Promise<AuthSession> {
+): Promise<{ ok: boolean; session: AuthSession; expired?: boolean }> {
   if (!session.isDemoMode && driveBackendUrl.trim()) {
-    const res = await callGasBackend(driveBackendUrl, 'checkMyStatus', [session.idToken]);
+    const action = session.idToken.startsWith('bm_sess_') ? 'checkSession' : 'checkMyStatus';
+    const res = await callGasBackend(driveBackendUrl, action, [session.idToken]);
     if (res.ok && res.user) {
-      return {
+      const updated: AuthSession = {
         ...session,
         user: res.user,
         pendingCount: res.pendingCount || 0,
       };
+      saveCachedSession(updated);
+      return { ok: true, session: updated };
     }
-    return session;
+    if (res.message && res.message.toLowerCase().includes('berakhir')) {
+      clearCachedSession();
+      return { ok: false, session, expired: true };
+    }
+    return { ok: false, session };
   }
 
   const users = loadDemoUsers();
   const found = users.find((u) => u.email.toLowerCase() === session.user.email.toLowerCase());
   const pendingCount = users.filter((u) => u.status === 'Pending').length;
-  return {
+  const updated: AuthSession = {
     ...session,
     user: found || session.user,
     pendingCount: (found?.role || session.user.role) === 'Admin' ? pendingCount : 0,
   };
+  saveCachedSession(updated);
+  return { ok: true, session: updated };
 }
 
 // ============================================================================

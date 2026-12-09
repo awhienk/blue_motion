@@ -17,6 +17,7 @@ import {
   refreshSessionStatus,
   verifyGoogleLoginWithBackend,
 } from '../engine/driveBackendService';
+import { APP_BUILD_TIME, APP_VERSION } from '../version';
 
 declare global {
   interface Window {
@@ -138,7 +139,12 @@ export function AuthGate({
     setCheckingStatus(true);
     setErrorMsg(null);
     try {
-      const updated = await refreshSessionStatus(settings.driveBackendUrl, session);
+      const res = await refreshSessionStatus(settings.driveBackendUrl, session);
+      if (res.expired) {
+        onLogout();
+        return;
+      }
+      const updated = res.session;
       if (updated.user.status === 'Approved') {
         onAuthenticated(updated, `Akun ${updated.user.email} telah disetujui Admin!`);
       } else if (updated.user.status === 'Blocked') {
@@ -345,6 +351,15 @@ export function AuthGate({
                   <UserCheck className="w-3.5 h-3.5" /> User Pending
                 </button>
               </div>
+              <div className="text-xs text-slate-400 text-center pt-1">
+                {APP_VERSION} · Build {APP_BUILD_TIME} WITA
+              </div>
+            </div>
+          )}
+
+          {!isDevMode && (
+            <div className="pt-2 border-t border-slate-100 text-[10px] font-semibold text-slate-400 text-center">
+              BiruMotion Studio {APP_VERSION} · Update {APP_BUILD_TIME} WITA
             </div>
           )}
         </div>

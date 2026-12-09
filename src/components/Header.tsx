@@ -11,10 +11,12 @@ import {
   ShieldCheck,
   Volume2,
 } from 'lucide-react';
+import Swal from 'sweetalert2';
 import type { AppSettings, AuthSession, Project } from '../data/types';
+import { APP_BUILD_TIME, APP_CHANGELOG, APP_VERSION } from '../version';
 
 interface HeaderProps {
-  project: Project;
+  project: Project | null;
   settings: AppSettings;
   session: AuthSession;
   drawerOpen: boolean;
@@ -48,9 +50,35 @@ export function Header({
   const isAdmin = session.user.role === 'Admin';
   const hasDriveBackend = Boolean(settings.driveBackendUrl.trim()) && !session.isDemoMode;
 
+  const showVersionDialog = () => {
+    const html = `
+      <div style="text-align:left;font-size:12px;line-height:1.55;color:#334155;">
+        <div style="margin-bottom:10px;padding:8px 10px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;">
+          <strong>Versi Aktif:</strong> ${APP_VERSION}<br/>
+          <strong>Waktu Build:</strong> ${APP_BUILD_TIME} WITA
+        </div>
+        ${APP_CHANGELOG.map(
+          (item) => `
+          <div style="margin-bottom:10px;">
+            <div style="font-weight:800;color:#0f172a;">${item.version} <span style="font-weight:600;color:#64748b;">(${item.date})</span></div>
+            <ul style="margin:4px 0 0 16px;padding:0;list-style:disc;">
+              ${item.notes.map((n) => `<li>${n}</li>`).join('')}
+            </ul>
+          </div>`
+        ).join('')}
+      </div>`;
+    Swal.fire({
+      title: `BiruMotion Studio ${APP_VERSION}`,
+      html,
+      confirmButtonText: 'Tutup',
+      confirmButtonColor: '#2563eb',
+      width: 500,
+    });
+  };
+
   return (
     <header className="h-14 shrink-0 bg-white border-b border-blue-100 px-3 sm:px-4 flex items-center justify-between gap-2.5 z-20 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-      {/* Left: Brand Identity + Inline Editable Project Title */}
+      {/* Left: Brand Identity + Auto Version Pill + Inline Editable Project Title */}
       <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <div className="flex items-center gap-2 shrink-0">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-700 via-blue-600 to-sky-500 text-white flex items-center justify-center shadow-sm shadow-blue-600/30">
@@ -61,12 +89,17 @@ export function Header({
               <span className="font-extrabold text-[15px] tracking-tight text-slate-900">
                 Biru<span className="text-blue-600">Motion</span>
               </span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                STUDIO
-              </span>
+              <button
+                type="button"
+                onClick={showVersionDialog}
+                title={`Versi ${APP_VERSION} · Build ${APP_BUILD_TIME} WITA (klik untuk lihat catatan pembaruan)`}
+                className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors cursor-pointer"
+              >
+                {APP_VERSION}
+              </button>
             </div>
-            <p className="text-[11px] text-slate-500 font-medium">
-              ide → narasi → suara → animasi
+            <p className="text-[10px] text-slate-500 font-medium">
+              Update {APP_BUILD_TIME} WITA
             </p>
           </div>
         </div>
@@ -80,11 +113,12 @@ export function Header({
           <input
             id="project-title-input"
             type="text"
-            value={project.title}
+            disabled={!project}
+            value={project?.title || ''}
             onChange={(e) => onChangeTitle(e.target.value)}
-            placeholder="Nama proyek (juga nama file video)..."
+            placeholder={project ? 'Nama proyek (juga nama file video)...' : 'Belum ada proyek — klik Tambah Proyek Baru'}
             title="Nama proyek (juga digunakan sebagai nama file video saat export)"
-            className="w-full px-3 py-1.5 text-sm font-semibold text-slate-800 bg-slate-50 hover:bg-blue-50/50 focus:bg-white border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-lg outline-none transition-colors truncate"
+            className="w-full px-3 py-1.5 text-sm font-semibold text-slate-800 bg-slate-50 hover:bg-blue-50/50 focus:bg-white disabled:opacity-60 border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-lg outline-none transition-colors truncate"
           />
         </div>
       </div>

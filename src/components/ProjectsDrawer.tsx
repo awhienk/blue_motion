@@ -183,8 +183,17 @@ export function ProjectsDrawer({
       {/* Project List */}
       <div className="flex-1 overflow-y-auto studio-scroll p-2.5 space-y-2">
         {filtered.length === 0 && (
-          <div className="text-center py-8 px-3 text-xs text-slate-400">
-            Tidak ada proyek yang cocok dengan pencarian.
+          <div className="text-center py-8 px-3 text-xs text-slate-400 space-y-1.5">
+            <div>
+              {projects.length === 0
+                ? 'Belum ada proyek tersimpan (0/20).'
+                : 'Tidak ada proyek yang cocok dengan pencarian.'}
+            </div>
+            {projects.length === 0 && (
+              <div className="text-[11px] text-slate-500">
+                Klik <strong>Tambah Proyek Baru</strong> atau <strong>Impor proyek (.json)</strong> di atas.
+              </div>
+            )}
           </div>
         )}
 

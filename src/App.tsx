@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Info } from 'lucide-react';
+import { Check, FolderPlus, Info, Sparkles } from 'lucide-react';
 import { AdminUsersModal } from './components/AdminUsersModal';
 import { AiPasteModal } from './components/AiPasteModal';
 import { AuthGate } from './components/AuthGate';
@@ -43,6 +43,9 @@ import {
 import {
   deleteProjectFromDrive,
   listProjectsFromDrive,
+  loadCachedSession,
+  logoutFromBackend,
+  refreshSessionStatus,
   saveProjectToDrive,
 } from './engine/driveBackendService';
 import { getDatabaseTimestamp, uid } from './utils/formatters';
@@ -99,12 +102,12 @@ const STEPS: { id: WorkflowStep; num: string; label: string; hint: string }[] = 
 function loadInitialProjects(): Project[] {
   try {
     const raw = localStorage.getItem(STORAGE_PROJECTS_KEY);
-    if (raw) {
+    if (raw !== null) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {
-    // fallback to starter
+    // fallback to starter on first visit only
   }
   return [createStarterProject()];
 }
@@ -161,7 +164,7 @@ function loadInitialSettings(): AppSettings {
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>(loadInitialProjects);
-  const [activeProjectId, setActiveProjectId] = useState<string>(() => loadInitialProjects()[0].id);
+  const [activeProjectId, setActiveProjectId] = useState<string>(() => loadInitialProjects()[0]?.id || '');
   const [customStyles, setCustomStyles] = useState<StyleDefinition[]>(loadInitialCustomStyles);
   const [settings, setSettings] = useState<AppSettings>(loadInitialSettings);
 
@@ -178,21 +181,53 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exportTriggerNonce, setExportTriggerNonce] = useState(0);
 
-  // Google Sign-In session held strictly in memory (never stores raw JWT in localStorage)
-  const [session, setSession] = useState<AuthSession | null>(null);
+  // Restore cached 7-day login session immediately (opaque server token only, never raw Google JWT)
+  const [session, setSession] = useState<AuthSession | null>(() => loadCachedSession());
   const [syncingDrive, setSyncingDrive] = useState(false);
 
   const allStyles = useMemo(() => [...BUILT_IN_STYLES, ...customStyles], [customStyles]);
 
-  const activeProject = useMemo(
-    () => projects.find((p) => p.id === activeProjectId) || projects[0],
+  const activeProject: Project | null = useMemo(
+    () => (projects.length > 0 ? projects.find((p) => p.id === activeProjectId) || projects[0] : null),
     [projects, activeProjectId]
   );
 
   const activeStyle = useMemo(
-    () => allStyles.find((s) => s.id === activeProject.styleId) || allStyles[0],
-    [allStyles, activeProject.styleId]
+    () => allStyles.find((s) => s.id === activeProject?.styleId) || allStyles[0],
+    [allStyles, activeProject?.styleId]
   );
+
+  // Silently re-validate cached login session & sync Drive projects on app boot
+  useEffect(() => {
+    const cached = loadCachedSession();
+    if (!cached) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await refreshSessionStatus(settings.driveBackendUrl, cached);
+        if (cancelled) return;
+        if (res.expired) {
+          setSession(null);
+          showToast('Sesi login telah berakhir. Silakan masuk ulang dengan akun Google.');
+          return;
+        }
+        setSession(res.session);
+        if (
+          res.session.user.status === 'Approved' &&
+          !res.session.isDemoMode &&
+          settings.driveBackendUrl.trim()
+        ) {
+          handleSyncFromDrive(res.session);
+        }
+      } catch {
+        // Offline / transient error: keep cached session active
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Persist to localStorage safely (if large base64 audio exceeds quota, store metadata+scenes cleanly)
   useEffect(() => {
@@ -248,6 +283,7 @@ export default function App() {
   }, [toast]);
 
   const updateProject = (patch: Partial<Project>) => {
+    if (!activeProject) return;
     const now = getDatabaseTimestamp();
     setProjects((prev) =>
       prev.map((p) =>
@@ -374,51 +410,35 @@ export default function App() {
   const handleDeleteProject = async (id: string) => {
     const target = projects.find((p) => p.id === id);
     const remaining = projects.filter((p) => p.id !== id);
+    const nextActiveId =
+      remaining.length === 0
+        ? ''
+        : id === activeProjectId
+        ? remaining[0].id
+        : activeProjectId;
 
-    // Compute next state cleanly outside React state updaters (StrictMode-safe!)
-    let nextList: Project[];
-    let nextActiveId: string;
-    let deletedLast = false;
-
-    if (remaining.length === 0) {
-      const freshBlank = createBlankProject(
-        0,
-        settings.globalLogoDataUrl,
-        settings.globalCtaNotes
-      );
-      nextList = [freshBlank];
-      nextActiveId = freshBlank.id;
-      deletedLast = true;
-    } else {
-      nextList = remaining;
-      nextActiveId = id === activeProjectId ? remaining[0].id : activeProjectId;
-    }
-
-    setProjects(nextList);
+    setProjects(remaining);
     setActiveProjectId(nextActiveId);
+
+    // Explicitly flush localStorage immediately so refresh never resurrects deleted project
+    try {
+      localStorage.setItem(STORAGE_PROJECTS_KEY, JSON.stringify(remaining));
+    } catch {
+      // handled by persist effect
+    }
 
     const titleLabel = target?.title ? `"${target.title}"` : 'Proyek';
     if (session && !session.isDemoMode && settings.driveBackendUrl.trim()) {
       const res = await deleteProjectFromDrive(settings.driveBackendUrl, session, id);
       if (res.ok) {
-        showToast(
-          deletedLast
-            ? `${titleLabel} dihapus dari Google Drive & lokal. Proyek kosong baru siap dipakai.`
-            : `${titleLabel} berhasil dihapus dari Google Drive & lokal.`
-        );
+        showToast(`${titleLabel} berhasil dihapus dari Google Drive & browser!`);
       } else {
-        showToast(
-          `${titleLabel} dihapus di lokal, namun gagal dihapus di Google Drive: ${res.message}`
-        );
+        showToast(`${titleLabel} dihapus di browser, namun gagal di Drive: ${res.message}`);
       }
       return;
     }
 
-    showToast(
-      deletedLast
-        ? `${titleLabel} dihapus. Proyek kosong baru siap dipakai.`
-        : `${titleLabel} berhasil dihapus.`
-    );
+    showToast(`${titleLabel} berhasil dihapus!`);
   };
 
   // Google Auth & Google Drive Cloud Project Sync Handlers
@@ -441,7 +461,7 @@ export default function App() {
   };
 
   const handleSaveActiveToDrive = async () => {
-    if (!session) return;
+    if (!session || !activeProject) return;
     if (session.isDemoMode || !settings.driveBackendUrl.trim()) {
       setSettingsOpen(true);
       showToast('Isi URL Web App Google Drive Backend di tab "Login Google & Drive" agar proyek tersimpan ke Drive.');
@@ -473,6 +493,7 @@ export default function App() {
     } catch {
       // ignore if GIS not loaded
     }
+    logoutFromBackend(settings.driveBackendUrl, session).catch(() => {});
     setSession(null);
     setAdminPanelOpen(false);
     showToast('Anda telah keluar dari akun Google.');
@@ -480,12 +501,14 @@ export default function App() {
 
   // AI Orchestration (Direct Universal API OR Local Demo Fallback)
   const getTargetStepForAi = (): AiPromptPackage['targetStep'] => {
+    if (!activeProject) return 'ideas';
     if (activeProject.activeStep === 1 && activeProject.startMode === 'topic') return 'ideas';
     if (activeProject.activeStep === 4) return 'animation';
     return 'script';
   };
 
   const handleGenerateStep1 = async () => {
+    if (!activeProject) return;
     setIsGenerating(true);
     try {
       const targetStep = activeProject.startMode === 'topic' ? 'ideas' : 'script';
@@ -530,6 +553,7 @@ export default function App() {
   };
 
   const handleSelectIdea = async (idea: IdeaCandidate) => {
+    if (!activeProject) return;
     updateProject({
       selectedIdeaId: idea.id,
       title: idea.title,
@@ -567,6 +591,7 @@ export default function App() {
   };
 
   const handleGenerateStep2 = async () => {
+    if (!activeProject) return;
     setIsGenerating(true);
     try {
       let scenes = generateLocalScenes(activeProject);
@@ -588,6 +613,7 @@ export default function App() {
   };
 
   const handleRegenerateBatch = (startIdx: number, endIdx: number) => {
+    if (!activeProject) return;
     const visuals: SceneVisualType[] = [
       'kinetic-hero',
       'stat-chart',
@@ -614,6 +640,7 @@ export default function App() {
   };
 
   const handleRegenerateSocial = async () => {
+    if (!activeProject) return;
     try {
       if (settings.apiKey.trim()) {
         const pkg = buildPromptForStep(activeProject, 'social');
@@ -656,12 +683,14 @@ export default function App() {
 
   // Zero-Cost BYO-AI Dispatch Helpers
   const handleCopyPrompt = async (overrideTarget?: AiPromptPackage['targetStep']) => {
+    if (!activeProject) return;
     const pkg = buildPromptForStep(activeProject, overrideTarget || getTargetStepForAi());
     await navigator.clipboard.writeText(pkg.promptText);
     showToast('Prompt siap tempel disalin ke clipboard!');
   };
 
   const handleSendToExternalAi = async (provider: AiProvider, method: SendMethod) => {
+    if (!activeProject) return;
     const pkg = buildPromptForStep(activeProject, getTargetStepForAi());
     await navigator.clipboard.writeText(pkg.promptText).catch(() => {});
 
@@ -683,11 +712,13 @@ export default function App() {
   };
 
   const handleOpenPasteModal = (overrideTarget?: AiPromptPackage['targetStep']) => {
+    if (!activeProject) return;
     setActivePromptPkg(buildPromptForStep(activeProject, overrideTarget || getTargetStepForAi()));
     setPasteModalOpen(true);
   };
 
   const handleApplyPastedAi = (rawText: string) => {
+    if (!activeProject) return;
     try {
       const target = activePromptPkg?.targetStep || getTargetStepForAi();
       if (target === 'ideas') {
@@ -713,9 +744,10 @@ export default function App() {
     }
   };
 
-  const activeStepMeta = STEPS.find((s) => s.id === activeProject.activeStep) || STEPS[0];
+  const activeStepMeta = STEPS.find((s) => s.id === (activeProject?.activeStep || 1)) || STEPS[0];
 
   const isStepDone = (stepId: WorkflowStep) => {
+    if (!activeProject) return false;
     if (stepId === 1) return Boolean(activeProject.topicInput || activeProject.rawNarrative || activeProject.scenes.length > 0);
     if (stepId === 2) return activeProject.scenes.length > 0;
     if (stepId === 3) return activeProject.audio.synced;
@@ -772,6 +804,43 @@ export default function App() {
 
       {/* 3-Column Studio Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
+        {!activeProject ? (
+          <main className="flex-1 min-w-0 flex items-center justify-center p-6 studio-dot-grid">
+            <div className="max-w-md w-full bg-white border border-blue-100 rounded-3xl shadow-xl shadow-blue-900/5 p-7 text-center space-y-4">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <FolderPlus className="w-7 h-7" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-extrabold text-slate-900">Belum Ada Proyek (0/20)</h2>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Semua proyek telah dihapus. Buat proyek baru untuk mulai merancang video motion graphics atau muat proyek contoh.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={handleCreateProject}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm shadow-blue-600/25 transition-colors"
+                >
+                  <FolderPlus className="w-4 h-4" /> Tambah Proyek Baru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const demo = createStarterProject();
+                    setProjects([demo]);
+                    setActiveProjectId(demo.id);
+                    showToast('Proyek contoh dimuat!');
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-bold transition-colors"
+                >
+                  <Sparkles className="w-4 h-4" /> Muat Proyek Contoh
+                </button>
+              </div>
+            </div>
+          </main>
+        ) : (
+          <>
         {/* LEFT SIDEBAR: 4-Step Horizontal Stepper + Step Inspector */}
         <aside className="w-[330px] lg:w-[350px] shrink-0 bg-white border-r border-blue-100 flex flex-col h-full overflow-hidden">
           {/* 4-Step Horizontal Stepper */}
@@ -949,12 +1018,14 @@ export default function App() {
             />
           )}
         </main>
+          </>
+        )}
 
         {/* RIGHT SIDEBAR: Projects Drawer */}
         {drawerOpen && (
           <ProjectsDrawer
             projects={projects}
-            activeProjectId={activeProject.id}
+            activeProjectId={activeProject?.id || ''}
             styles={allStyles}
             driveConnected={driveConnected}
             syncingDrive={syncingDrive}
@@ -974,7 +1045,7 @@ export default function App() {
       <StyleGalleryModal
         open={styleGalleryOpen}
         styles={allStyles}
-        selectedStyleId={activeProject.styleId}
+        selectedStyleId={activeProject?.styleId || allStyles[0].id}
         onSelectStyle={(styleId) => {
           updateProject({ styleId });
           showToast('Gaya video diperbarui!');
