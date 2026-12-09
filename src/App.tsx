@@ -138,9 +138,9 @@ function loadInitialSettings(): AppSettings {
         ...DEFAULT_SETTINGS,
         ...saved,
         googleClientId:
-          cleanEnvOrInput(saved.googleClientId) || cleanEnvOrInput(DEFAULT_SETTINGS.googleClientId),
+          cleanEnvOrInput(DEFAULT_SETTINGS.googleClientId) || cleanEnvOrInput(saved.googleClientId),
         driveBackendUrl:
-          cleanEnvOrInput(saved.driveBackendUrl) || cleanEnvOrInput(DEFAULT_SETTINGS.driveBackendUrl),
+          cleanEnvOrInput(DEFAULT_SETTINGS.driveBackendUrl) || cleanEnvOrInput(saved.driveBackendUrl),
         geminiApiKey:
           cleanEnvOrInput(saved.geminiApiKey) || cleanEnvOrInput(DEFAULT_SETTINGS.geminiApiKey),
         apiKey:
@@ -687,7 +687,6 @@ export default function App() {
         <AuthGate
           settings={settings}
           session={session}
-          onUpdateSettings={updateSettings}
           onAuthenticated={handleAuthenticated}
           onLogout={handleLogout}
         />
@@ -957,6 +956,7 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
+        isAdmin={session.user.role === 'Admin'}
         onUpdateSettings={updateSettings}
         onClose={() => setSettingsOpen(false)}
       />

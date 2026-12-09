@@ -22,6 +22,7 @@ import { pingDriveBackend } from '../engine/driveBackendService';
 interface SettingsModalProps {
   open: boolean;
   settings: AppSettings;
+  isAdmin: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onClose: () => void;
 }
@@ -31,6 +32,7 @@ type SettingsTab = 'gemini' | 'google-drive' | 'studio';
 export function SettingsModal({
   open,
   settings,
+  isAdmin,
   onUpdateSettings,
   onClose,
 }: SettingsModalProps) {
@@ -126,10 +128,10 @@ export function SettingsModal({
           <div className="px-5 pt-3 border-b border-slate-100 flex gap-1.5 overflow-x-auto">
             {(
               [
-                { id: 'gemini', label: 'Gemini TTS (Suara AI)', icon: Volume2 },
-                { id: 'google-drive', label: 'Login Google & Drive', icon: Cloud },
-                { id: 'studio', label: 'Default Studio', icon: Sparkles },
-              ] as const
+                { id: 'gemini' as const, label: 'Gemini TTS (Suara AI)', icon: Volume2, show: true },
+                { id: 'google-drive' as const, label: 'Login Google & Drive (Admin)', icon: Cloud, show: isAdmin },
+                { id: 'studio' as const, label: 'Default Studio', icon: Sparkles, show: true },
+              ].filter((t) => t.show)
             ).map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -237,7 +239,7 @@ export function SettingsModal({
               </section>
             )}
 
-            {tab === 'google-drive' && (
+            {tab === 'google-drive' && isAdmin && (
               <section className="space-y-4">
                 <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200 text-xs text-sky-950 space-y-1.5">
                   <div className="font-extrabold flex items-center gap-1.5 text-sky-900">

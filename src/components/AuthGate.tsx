@@ -2,12 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
-  Cloud,
   Film,
   Loader2,
   LogOut,
   RefreshCw,
-  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -52,7 +50,6 @@ declare global {
 interface AuthGateProps {
   settings: AppSettings;
   session: AuthSession | null;
-  onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onAuthenticated: (session: AuthSession, message: string) => void;
   onLogout: () => void;
 }
@@ -60,14 +57,12 @@ interface AuthGateProps {
 export function AuthGate({
   settings,
   session,
-  onUpdateSettings,
   onAuthenticated,
   onLogout,
 }: AuthGateProps) {
   const googleBtnRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [configOpen, setConfigOpen] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
 
   const clientId = settings.googleClientId
@@ -75,7 +70,7 @@ export function AuthGate({
     .replace(/^['"`]+|['"`]+$/g, '')
     .trim();
   const isValidClientIdFormat = clientId.endsWith('.apps.googleusercontent.com');
-  const hasDriveBackend = Boolean(settings.driveBackendUrl.trim());
+  const isDevMode = import.meta.env.DEV;
 
   // Initialize official Google Identity Services (GIS) Sign-In button when clientId is valid
   useEffect(() => {
@@ -136,7 +131,7 @@ export function AuthGate({
     return () => {
       cancelled = true;
     };
-  }, [clientId, settings.driveBackendUrl, session, onAuthenticated]);
+  }, [clientId, isValidClientIdFormat, settings.driveBackendUrl, session, onAuthenticated]);
 
   const handleRefreshPending = async () => {
     if (!session) return;
@@ -149,7 +144,9 @@ export function AuthGate({
       } else if (updated.user.status === 'Blocked') {
         onAuthenticated(updated, 'Akses akun Anda dinonaktifkan oleh Admin.');
       } else {
-        setErrorMsg('Status masih Menunggu Persetujuan Admin. Silakan hubungi Admin untuk menyetujui email Anda.');
+        setErrorMsg(
+          'Status masih Menunggu Persetujuan Admin. Silakan hubungi Admin untuk menyetujui email Anda.'
+        );
       }
     } catch {
       setErrorMsg('Gagal memeriksa status persetujuan. Periksa koneksi internet Anda.');
@@ -166,9 +163,7 @@ export function AuthGate({
         <div className="w-full max-w-md bg-white border border-blue-100 rounded-3xl shadow-xl shadow-blue-900/10 p-6 sm:p-7 space-y-5 text-center">
           <div
             className={`w-14 h-14 mx-auto rounded-2xl flex items-center justify-center ${
-              isBlocked
-                ? 'bg-rose-100 text-rose-600'
-                : 'bg-amber-100 text-amber-600'
+              isBlocked ? 'bg-rose-100 text-rose-600' : 'bg-amber-100 text-amber-600'
             }`}
           >
             {isBlocked ? <ShieldAlert className="w-7 h-7" /> : <Clock className="w-7 h-7" />}
@@ -206,9 +201,7 @@ export function AuthGate({
             </div>
             <span
               className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
-                isBlocked
-                  ? 'bg-rose-100 text-rose-700'
-                  : 'bg-amber-100 text-amber-800'
+                isBlocked ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
               }`}
             >
               {isBlocked ? 'Diblokir' : 'Pending'}
@@ -250,12 +243,12 @@ export function AuthGate({
     );
   }
 
-  // Screen 2: Unauthenticated Login Gate
+  // Screen 2: Clean Public Login Gate (zero internal credentials/URLs exposed!)
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50/75 to-sky-100/60 flex items-center justify-center p-4">
-      <div className="w-full max-w-[460px] bg-white border border-blue-100 rounded-3xl shadow-2xl shadow-blue-900/10 overflow-hidden">
+      <div className="w-full max-w-[440px] bg-white border border-blue-100 rounded-3xl shadow-2xl shadow-blue-900/10 overflow-hidden">
         {/* Top Cobalt Hero */}
-        <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-sky-500 px-6 py-6 text-white space-y-2.5">
+        <div className="bg-gradient-to-r from-blue-700 via-blue-600 to-sky-500 px-6 py-7 text-white space-y-2.5">
           <div className="flex items-center gap-2.5">
             <div className="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 backdrop-blur flex items-center justify-center">
               <Film className="w-5 h-5 text-white" />
@@ -263,51 +256,46 @@ export function AuthGate({
             <div>
               <div className="text-base font-extrabold tracking-tight">BiruMotion Studio</div>
               <div className="text-[11px] text-blue-100">
-                Studio Video Motion Graphics AI · 106+ Gaya &amp; Google Drive Sync
+                Studio Video Motion Graphics AI · 106+ Gaya
               </div>
             </div>
           </div>
           <p className="text-xs text-blue-50/95 leading-relaxed pt-1">
-            Masuk menggunakan akun Google Anda. Akses studio dikelola oleh Admin &amp; seluruh proyek
-            tersimpan aman di Google Drive.
+            Silakan masuk menggunakan akun Google Anda. Akses studio dikelola secara aman oleh Admin.
           </p>
         </div>
 
         {/* Body */}
         <div className="p-6 space-y-5">
-          {/* Official Google Sign-In Section */}
           <div className="space-y-3 text-center">
             {clientId && !isValidClientIdFormat ? (
               <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-left space-y-1.5">
                 <div className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-rose-600" /> Format Google Client ID Tidak Valid
+                  <ShieldAlert className="w-4 h-4 text-rose-600" /> Konfigurasi Login Belum Valid
                 </div>
                 <p className="text-[11px] text-rose-800 leading-relaxed">
-                  Nilai saat ini bukan OAuth Client ID Web (harus berakhiran{' '}
-                  <code className="font-mono-code">.apps.googleusercontent.com</code>). Pastikan Anda tidak
-                  salah menyalin Client Secret atau ada huruf yang terpotong — klik{' '}
-                  <strong>Konfigurasi</strong> di bawah untuk memperbaiki.
+                  Layanan Login Google sedang memerlukan pembaruan konfigurasi oleh Admin server.
                 </p>
               </div>
             ) : clientId ? (
-              <div className="flex flex-col items-center gap-2">
+              <div className="flex flex-col items-center gap-3 py-2">
                 <div ref={googleBtnRef} className="min-h-[44px] flex items-center justify-center" />
                 {loading && (
                   <div className="text-xs font-bold text-blue-700 inline-flex items-center gap-1.5">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Memverifikasi akun Google ke Drive...
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Memverifikasi akun Google...
                   </div>
                 )}
+                <p className="text-[11px] text-slate-400">
+                  Akun baru akan menunggu persetujuan Admin sebelum dapat masuk ke studio.
+                </p>
               </div>
             ) : (
               <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-left space-y-1.5">
                 <div className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-600" /> Google OAuth Client ID Belum Diisi
+                  <ShieldCheck className="w-4 h-4 text-blue-600" /> Login Google Sedang Disiapkan
                 </div>
                 <p className="text-[11px] text-blue-800/85 leading-relaxed">
-                  Untuk mengaktifkan tombol <strong>Masuk dengan Google</strong> asli (saat deploy di
-                  Vercel/localhost), isi <strong>Google Client ID</strong> &amp;{' '}
-                  <strong>URL Drive Backend</strong> di bawah, atau coba langsung dengan{' '}
-                  <strong>Mode Simulasi Demo</strong> sekarang.
+                  Admin belum mengaktifkan variabel login pada server. Silakan hubungi pengelola aplikasi.
                 </p>
               </div>
             )}
@@ -319,56 +307,11 @@ export function AuthGate({
             )}
           </div>
 
-          {/* Connection Status Strip */}
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-              <Cloud className={`w-3.5 h-3.5 ${hasDriveBackend ? 'text-emerald-600' : 'text-slate-400'}`} />
-              {hasDriveBackend ? 'Google Drive Backend Terkonfigurasi' : 'Mode Penyimpanan Lokal (Demo)'}
-            </span>
-            <button
-              type="button"
-              onClick={() => setConfigOpen((o) => !o)}
-              className="font-bold text-blue-700 hover:underline inline-flex items-center gap-1"
-            >
-              <Settings2 className="w-3 h-3" /> {configOpen ? 'Tutup' : 'Konfigurasi'}
-            </button>
-          </div>
-
-          {/* Collapsible Inline Google Client ID + Drive Backend Config */}
-          {configOpen && (
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-blue-200 space-y-2.5 text-left">
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-700">
-                  Google OAuth Client ID
-                </label>
-                <input
-                  type="text"
-                  value={settings.googleClientId}
-                  onChange={(e) => onUpdateSettings({ googleClientId: e.target.value.trim() })}
-                  placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                  className="w-full px-2.5 py-1.5 text-[11px] font-mono-code bg-white border border-slate-200 focus:border-blue-500 rounded-lg outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-700">
-                  URL Web App Google Drive (<code className="font-mono-code">backend/Code.gs</code>)
-                </label>
-                <input
-                  type="url"
-                  value={settings.driveBackendUrl}
-                  onChange={(e) => onUpdateSettings({ driveBackendUrl: e.target.value.trim() })}
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  className="w-full px-2.5 py-1.5 text-[11px] font-mono-code bg-white border border-slate-200 focus:border-blue-500 rounded-lg outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Local Demo Access Buttons (only shown when live Google Client ID is not enforced OR for quick local review) */}
-          {!clientId && (
-            <div className="pt-2 border-t border-slate-100 space-y-2">
+          {/* Local Demo Access Buttons (DEV localhost only when Google Client ID is not configured) */}
+          {isDevMode && !clientId && (
+            <div className="pt-3 border-t border-slate-100 space-y-2">
               <div className="text-[11px] font-bold text-slate-500 text-center">
-                Uji Alur Login &amp; Panel Admin Sekarang (Mode Simulasi Lokal)
+                Mode Pengembangan Lokal (localhost)
               </div>
               <button
                 type="button"
