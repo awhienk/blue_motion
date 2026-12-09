@@ -1,25 +1,27 @@
 /**
  * ============================================================================
- * BiruMotion Studio — Backend Google Drive (100% $0 Serverless)
+ * BiruMotion Studio — Backend Google Drive + Google Sheets ($0 Serverless)
  * ============================================================================
- * Penyimpanan Terpusat di 1 Folder Google Drive Eksisting (DRIVE_FOLDER_ID):
- *   1. `birumotion_users.json`          — Registry akun Google + hak akses Admin/User/Pending/Blocked
- *   2. `birumotion_projects_index.json` — Indeks cepat daftar proyek lintas perangkat
- *   3. `proj_<id>.satset.json`          — File proyek lengkap (scene, kode s.*, foto, audio)
+ * Penyimpanan Terpusat di Folder Google Drive Eksisting (DRIVE_FOLDER_ID)
+ * & Mirror Audit Otomatis di Google Sheets (SPREADSHEET_ID):
+ *   Google Drive:
+ *     1. `birumotion_users.json`          — Registry akun Google + hak akses
+ *     2. `birumotion_projects_index.json` — Indeks cepat daftar proyek
+ *     3. `proj_<id>.satset.json`          — File proyek lengkap (scene, kode s.*, foto, audio)
+ *   Google Sheets:
+ *     1. Sheet `Users`    — Daftar akun Google (Admin / Approved / Pending / Blocked)
+ *     2. Sheet `Projects` — Daftar metadata proyek + link file Google Drive
  *
  * PENGATURAN SCRIPT PROPERTIES (Project Settings → Script Properties):
- *   - DRIVE_FOLDER_ID   : (WAJIB) ID Folder Google Drive eksisting milik Anda
- *   - GOOGLE_CLIENT_ID  : (WAJIB) OAuth 2.0 Client ID Web (xxxxx.apps.googleusercontent.com)
+ *   - DRIVE_FOLDER_ID   : (WAJIB) ID Folder Google Drive eksisting Anda
+ *   - SPREADSHEET_ID    : (OPSIONAL) ID Google Spreadsheet (atau otomatis pakai active spreadsheet)
+ *   - GOOGLE_CLIENT_ID  : (WAJIB untuk produksi) OAuth 2.0 Client ID Web (*.apps.googleusercontent.com)
  *   - ADMIN_EMAIL       : (WAJIB) Email Gmail utama Anda sebagai Super Admin pertama
+ *   - GEMINI_API_KEY    : (OPSIONAL) API Key Google Gemini untuk proxy TTS backend
  *
- * CARA DEPLOY:
- *   1. Buka https://script.google.com → New Project → tempel kode ini ke Code.gs
- *   2. Isi 3 Script Properties di atas
- *   3. Jalankan fungsi `setupDatabase()` sekali untuk verifikasi folder & membuat akun Admin
- *   4. Klik Deploy → New deployment → Web app:
- *      - Execute as: Me
- *      - Who has access: Anyone
- *   5. Salin Web App URL ke .env (`VITE_DRIVE_BACKEND_URL`) atau menu Pengaturan aplikasi!
+ * ATURAN KEAMANAN:
+ *   - Dilarang membuat folder Google Drive otomatis (`DriveApp.createFolder`).
+ *   - Seluruh kredensial/API Key disimpan aman di Script Properties (zero hardcoded secrets).
  * ============================================================================
  */
 
@@ -51,14 +53,106 @@ function getTargetDriveFolder() {
   var folderId = PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');
   if (!folderId || String(folderId).trim() === '') {
     throw new Error(
-      'DRIVE_FOLDER_ID belum dikonfigurasi di Script Properties Google Apps Script. Silakan masukkan ID Folder Google Drive eksisting Anda.'
+      'DRIVE_FOLDER_ID belum dikonfigurasi di Script Properties Google Apps Script. Silakan tambahkan DRIVE_FOLDER_ID di Project Settings -> Script Properties.'
     );
   }
   return DriveApp.getFolderById(String(folderId).trim());
 }
 
 /**
- * Inisialisasi file JSON di dalam Folder Google Drive eksisting + registrasi Admin pertama.
+ * Mengambil Google Spreadsheet target (dari SPREADSHEET_ID atau Active Spreadsheet jika bound).
+ */
+function getTargetSpreadsheet() {
+  var sheetId = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  if (sheetId && String(sheetId).trim() !== '') {
+    return SpreadsheetApp.openById(String(sheetId).trim());
+  }
+  try {
+    return SpreadsheetApp.getActiveSpreadsheet();
+  } catch (err) {
+    return null;
+  }
+}
+
+/**
+ * Sanitasi teks untuk mencegah Formula Injection di Google Sheets.
+ */
+function sanitizeSheetCell(val) {
+  if (val === null || val === undefined) return '';
+  var str = String(val);
+  if (/^[=+\-@]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
+/**
+ * Menyelaraskan array Users ke tab `Users` di Google Sheets secara batch (single setValues).
+ */
+function syncUsersToSheet(users) {
+  var ss = getTargetSpreadsheet();
+  if (!ss) return;
+  var headers = ['ID', 'Email', 'Nama', 'Role', 'Status', 'FotoUrl', 'CreatedAt', 'LastLoginAt'];
+  var sheet = ss.getSheetByName('Users');
+  if (!sheet) {
+    sheet = ss.insertSheet('Users');
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#E0F2FE');
+    sheet.setFrozenRows(1);
+  }
+
+  var rows = [headers];
+  (users || []).forEach(function (u) {
+    rows.push([
+      sanitizeSheetCell(u.id || ''),
+      sanitizeSheetCell(u.email || ''),
+      sanitizeSheetCell(u.name || ''),
+      sanitizeSheetCell(u.role || 'User'),
+      sanitizeSheetCell(u.status || 'Pending'),
+      sanitizeSheetCell(u.picture || ''),
+      sanitizeSheetCell(u.createdAt || ''),
+      sanitizeSheetCell(u.lastLoginAt || ''),
+    ]);
+  });
+
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
+  sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#E0F2FE');
+}
+
+/**
+ * Menyelaraskan indeks proyek ke tab `Projects` di Google Sheets secara batch (single setValues).
+ */
+function syncProjectsIndexToSheet(index) {
+  var ss = getTargetSpreadsheet();
+  if (!ss) return;
+  var headers = ['ID', 'OwnerEmail', 'Title', 'StyleId', 'SceneCount', 'DriveFileId', 'UpdatedAt'];
+  var sheet = ss.getSheetByName('Projects');
+  if (!sheet) {
+    sheet = ss.insertSheet('Projects');
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#E0F2FE');
+    sheet.setFrozenRows(1);
+  }
+
+  var rows = [headers];
+  (index || []).forEach(function (p) {
+    rows.push([
+      sanitizeSheetCell(p.id || ''),
+      sanitizeSheetCell(p.ownerEmail || ''),
+      sanitizeSheetCell(p.title || ''),
+      sanitizeSheetCell(p.styleId || ''),
+      Number(p.sceneCount || 0),
+      sanitizeSheetCell(p.driveFileId || ''),
+      sanitizeSheetCell(p.updatedAt || ''),
+    ]);
+  });
+
+  sheet.clearContents();
+  sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
+  sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#E0F2FE');
+}
+
+/**
+ * Inisialisasi otomatis Google Drive JSON + Tab Google Sheets (`Users` & `Projects`) + Admin pertama.
  */
 function setupDatabase() {
   var folder = getTargetDriveFolder();
@@ -88,15 +182,23 @@ function setupDatabase() {
     writeJsonFile(folder, USERS_FILENAME, users);
   }
 
+  var index = readJsonFile(folder, INDEX_FILENAME, []);
   if (!findFileInFolder(folder, INDEX_FILENAME)) {
-    writeJsonFile(folder, INDEX_FILENAME, []);
+    writeJsonFile(folder, INDEX_FILENAME, index);
   }
 
+  // Sinkronkan juga struktur tabel ke Google Sheets
+  syncUsersToSheet(users);
+  syncProjectsIndexToSheet(index);
+
+  var ss = getTargetSpreadsheet();
   return {
     ok: true,
-    message: 'Inisialisasi penyimpanan Google Drive BiruMotion berhasil!',
+    message: 'Inisialisasi Google Drive & Google Sheets BiruMotion berhasil!',
     folderName: folder.getName(),
+    spreadsheetName: ss ? ss.getName() : '(tidak terhubung)',
     totalUsers: users.length,
+    totalProjects: index.length,
     server_time: getSpreadsheetTimestamp(),
   };
 }
@@ -126,10 +228,12 @@ function handleApiRequest(e) {
 
     if (!action || action === 'ping') {
       var folder = getTargetDriveFolder();
+      var ss = getTargetSpreadsheet();
       return jsonOut({
         ok: true,
-        message: 'BiruMotion Google Drive Backend Aktif & Siap!',
+        message: 'BiruMotion Google Drive & Sheets Backend Aktif!',
         folderName: folder.getName(),
+        spreadsheetName: ss ? ss.getName() : null,
         server_time: getSpreadsheetTimestamp(),
       });
     }
@@ -146,6 +250,7 @@ function handleApiRequest(e) {
       getProjectDetail: getProjectDetail,
       saveProject: saveProject,
       deleteProject: deleteProject,
+      generateGeminiTts: generateGeminiTts,
     };
 
     if (handlers[action] && typeof handlers[action] === 'function') {
@@ -298,7 +403,6 @@ function verifyGoogleLogin(idToken) {
 
     var record;
     if (idx === -1) {
-      // Otomatis menjadi Admin Approved jika cocok dengan ADMIN_EMAIL atau merupakan user pertama
       var isFirstAdmin =
         (adminEmail && tokenUser.email === adminEmail) || (!adminEmail && users.length === 0);
       record = {
@@ -325,6 +429,7 @@ function verifyGoogleLogin(idToken) {
     }
 
     writeJsonFile(folder, USERS_FILENAME, users);
+    syncUsersToSheet(users);
 
     var pendingCount = users.filter(function (u) {
       return u.status === 'Pending';
@@ -393,6 +498,8 @@ function preApproveUser(idToken, email, name, role) {
     }
 
     writeJsonFile(ctx.folder, USERS_FILENAME, ctx.users);
+    syncUsersToSheet(ctx.users);
+
     return {
       ok: true,
       users: ctx.users,
@@ -432,6 +539,8 @@ function updateUserAccess(idToken, targetEmail, patch) {
     }
 
     writeJsonFile(ctx.folder, USERS_FILENAME, ctx.users);
+    syncUsersToSheet(ctx.users);
+
     return {
       ok: true,
       users: ctx.users,
@@ -451,6 +560,8 @@ function deleteUser(idToken, targetEmail) {
       return String(u.email || '').toLowerCase() !== cleanTarget;
     });
     writeJsonFile(ctx.folder, USERS_FILENAME, next);
+    syncUsersToSheet(next);
+
     return {
       ok: true,
       users: next,
@@ -460,7 +571,7 @@ function deleteUser(idToken, targetEmail) {
 }
 
 // ============================================================================
-// GOOGLE DRIVE CLOUD PROJECT STORAGE HANDLERS
+// GOOGLE DRIVE CLOUD PROJECT STORAGE + SHEET MIRROR
 // ============================================================================
 
 function listProjects(idToken) {
@@ -472,7 +583,6 @@ function listProjects(idToken) {
     return String(item.ownerEmail || '').toLowerCase() === myEmail;
   });
 
-  // Muat isi proyek lengkap dari file masing-masing di Drive (maks 20 proyek terbaru)
   var projects = [];
   mine.slice(0, 20).forEach(function (meta) {
     var fileName = 'proj_' + meta.id + '.satset.json';
@@ -549,12 +659,13 @@ function saveProject(idToken, projectObj) {
     }
 
     writeJsonFile(ctx.folder, INDEX_FILENAME, index);
+    syncProjectsIndexToSheet(index);
 
     return {
       ok: true,
       driveFileId: driveFileId,
       savedAt: now,
-      message: 'Proyek "' + meta.title + '" tersimpan ke Google Drive!',
+      message: 'Proyek "' + meta.title + '" tersimpan ke Google Drive & Sheets!',
     };
   });
 }
@@ -575,10 +686,71 @@ function deleteProject(idToken, projectId) {
       return item.id !== safeId;
     });
     writeJsonFile(ctx.folder, INDEX_FILENAME, next);
+    syncProjectsIndexToSheet(next);
 
     return {
       ok: true,
       message: 'Proyek berhasil dihapus dari Google Drive.',
     };
   });
+}
+
+// ============================================================================
+// SERVER-SIDE GEMINI TTS PROXY (API KEY AMAN DI SCRIPT PROPERTIES)
+// ============================================================================
+
+function generateGeminiTts(idToken, scriptText, voiceId, speakingStyle) {
+  ensureApprovedSession(idToken);
+  var apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return { ok: false, message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script.' };
+  }
+
+  var prompt = speakingStyle
+    ? speakingStyle + '\n\nBacakan naskah berikut dengan natural:\n' + scriptText
+    : String(scriptText || '');
+
+  var endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  var payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: voiceId || 'Charon',
+          },
+        },
+      },
+    },
+  };
+
+  var res = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  });
+
+  if (res.getResponseCode() !== 200) {
+    return {
+      ok: false,
+      message: 'Gemini TTS gagal (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 200),
+    };
+  }
+
+  var json = JSON.parse(res.getContentText());
+  var inline = json && json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts && json.candidates[0].content.parts[0] && json.candidates[0].content.parts[0].inlineData;
+  if (!inline || !inline.data) {
+    return { ok: false, message: 'Gemini TTS tidak mengembalikan data audio.' };
+  }
+
+  return {
+    ok: true,
+    mimeType: inline.mimeType || 'audio/pcm',
+    data: inline.data,
+  };
 }
