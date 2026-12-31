@@ -7,17 +7,19 @@
  *   Google Drive:
  *     1. `birumotion_users.json`          — Registry akun Google + hak akses
  *     2. `birumotion_projects_index.json` — Indeks cepat daftar proyek
- *     3. `proj_<id>.satset.json`          — File proyek lengkap (scene, kode s.*, foto, audio)
+ *     3. `proj_<id>.birumotion.json`      — File proyek lengkap (kompatibel mundur dengan `.satset.json`)
  *   Google Sheets:
- *     1. Sheet `Users`    — Daftar akun Google (Admin / Approved / Pending / Blocked)
+ *     1. Sheet `Users`    — Daftar akun Google (Admin / Approved / Pending / Blocked + Plan)
  *     2. Sheet `Projects` — Daftar metadata proyek + link file Google Drive
  *
  * PENGATURAN SCRIPT PROPERTIES (Project Settings → Script Properties):
- *   - DRIVE_FOLDER_ID   : (WAJIB) ID Folder Google Drive eksisting Anda
- *   - SPREADSHEET_ID    : (OPSIONAL) ID Google Spreadsheet (atau otomatis pakai active spreadsheet)
- *   - GOOGLE_CLIENT_ID  : (WAJIB untuk produksi) OAuth 2.0 Client ID Web (*.apps.googleusercontent.com)
- *   - ADMIN_EMAIL       : (WAJIB) Email Gmail utama Anda sebagai Super Admin pertama
- *   - GEMINI_API_KEY    : (OPSIONAL) API Key Google Gemini untuk proxy TTS backend
+ *   - DRIVE_FOLDER_ID        : (WAJIB) ID Folder Google Drive eksisting Anda
+ *   - SPREADSHEET_ID         : (OPSIONAL) ID Google Spreadsheet (atau otomatis pakai active spreadsheet)
+ *   - GOOGLE_CLIENT_ID       : (WAJIB untuk produksi) OAuth 2.0 Client ID Web (*.apps.googleusercontent.com)
+ *   - ADMIN_EMAIL            : (WAJIB) Email Gmail utama Anda sebagai Super Admin pertama
+ *   - GEMINI_API_KEY         : (OPSIONAL) API Key Google Gemini untuk proxy TTS & koreografi JSON backend
+ *   - REQUIRE_ADMIN_APPROVAL : (OPSIONAL) Isi "true" jika akun baru harus menunggu persetujuan Admin (default: auto-approve Trial)
+ *   - WEBHOOK_SECRET         : (OPSIONAL) Rahasia verifikasi webhook pembayaran Mayar/Lynk/Xendit/Midtrans
  *
  * ATURAN KEAMANAN:
  *   - Dilarang membuat folder Google Drive otomatis (`DriveApp.createFolder`).
@@ -91,7 +93,7 @@ function sanitizeSheetCell(val) {
 /**
  * Membaca daftar Users dengan sinkronisasi 2-arah:
  * Jika tab `Users` di Google Sheets ada & berisi data, perubahan manual Admin di Sheet
- * (mis. mengubah kolom Status: Pending -> Approved atau Role: User -> Admin) langsung terbaca!
+ * (mis. mengubah kolom Status, Role, atau Plan) langsung terbaca!
  * Jika Sheet kosong/belum terhubung, fallback ke file `birumotion_users.json` di Google Drive.
  */
 function normalizeRole(val) {
@@ -105,6 +107,14 @@ function normalizeStatus(val) {
   return 'Pending';
 }
 
+function normalizePlan(val, role) {
+  var s = String(val || '').trim().toLowerCase();
+  if (s === 'agency' || s === 'reseller') return 'Agency';
+  if (s === 'creator' || s === 'pro' || s === 'umkm') return 'Creator';
+  if (!s && role === 'Admin') return 'Agency';
+  return 'Trial';
+}
+
 function loadUsers(folder) {
   var ss = getTargetSpreadsheet();
   if (ss) {
@@ -116,15 +126,17 @@ function loadUsers(folder) {
         var row = values[i];
         var email = String(row[1] || '').trim().toLowerCase();
         if (!email || email.indexOf('@') === -1) continue;
+        var role = normalizeRole(row[3]);
         parsed.push({
           id: String(row[0] || '').trim() || 'usr_' + Utilities.getUuid().slice(0, 8),
           email: email,
           name: String(row[2] || email.split('@')[0]).trim(),
-          role: normalizeRole(row[3]),
+          role: role,
           status: normalizeStatus(row[4]),
           picture: String(row[5] || '').trim(),
           createdAt: String(row[6] || getSpreadsheetTimestamp()).trim(),
           lastLoginAt: String(row[7] || '-').trim(),
+          plan: normalizePlan(row[8], role),
         });
       }
       if (parsed.length > 0) {
@@ -141,7 +153,7 @@ function loadUsers(folder) {
 function syncUsersToSheet(users) {
   var ss = getTargetSpreadsheet();
   if (!ss) return;
-  var headers = ['ID', 'Email', 'Nama', 'Role', 'Status', 'FotoUrl', 'CreatedAt', 'LastLoginAt'];
+  var headers = ['ID', 'Email', 'Nama', 'Role', 'Status', 'FotoUrl', 'CreatedAt', 'LastLoginAt', 'Plan'];
   var sheet = ss.getSheetByName('Users');
   if (!sheet) {
     sheet = ss.insertSheet('Users');
@@ -151,15 +163,17 @@ function syncUsersToSheet(users) {
 
   var rows = [headers];
   (users || []).forEach(function (u) {
+    var role = u.role || 'User';
     rows.push([
       sanitizeSheetCell(u.id || ''),
       sanitizeSheetCell(u.email || ''),
       sanitizeSheetCell(u.name || ''),
-      sanitizeSheetCell(u.role || 'User'),
+      sanitizeSheetCell(role),
       sanitizeSheetCell(u.status || 'Pending'),
       sanitizeSheetCell(u.picture || ''),
       sanitizeSheetCell(u.createdAt || ''),
       sanitizeSheetCell(u.lastLoginAt || ''),
+      sanitizeSheetCell(normalizePlan(u.plan, role)),
     ]);
   });
 
@@ -247,13 +261,19 @@ function setupDatabase() {
         picture: '',
         role: 'Admin',
         status: 'Approved',
+        plan: 'Agency',
         createdAt: getSpreadsheetTimestamp(),
         lastLoginAt: '-',
       });
       changed = true;
-    } else if (users[existingIdx].role !== 'Admin' || users[existingIdx].status !== 'Approved') {
+    } else if (
+      users[existingIdx].role !== 'Admin' ||
+      users[existingIdx].status !== 'Approved' ||
+      users[existingIdx].plan !== 'Agency'
+    ) {
       users[existingIdx].role = 'Admin';
       users[existingIdx].status = 'Approved';
+      users[existingIdx].plan = 'Agency';
       changed = true;
     }
   });
@@ -306,6 +326,19 @@ function handleApiRequest(e) {
     var args = payload.args || [];
     if (!Array.isArray(args)) args = [args];
 
+    // Direct webhook payload detection (Mayar.id / Lynk.id / Xendit / Midtrans)
+    if (
+      !action &&
+      (payload.event || payload.data || payload.customer_email || payload.buyer_email || payload.external_id)
+    ) {
+      var secretFromReq =
+        (e && e.parameter && e.parameter.secret) ||
+        payload.secret ||
+        payload.webhook_token ||
+        '';
+      return jsonOut(paymentWebhook(payload, secretFromReq));
+    }
+
     if (!action || action === 'ping') {
       var folder = getTargetDriveFolder();
       var ss = getTargetSpreadsheet();
@@ -333,6 +366,8 @@ function handleApiRequest(e) {
       saveProject: saveProject,
       deleteProject: deleteProject,
       generateGeminiTts: generateGeminiTts,
+      generateGeminiJson: generateGeminiJson,
+      paymentWebhook: paymentWebhook,
     };
 
     if (handlers[action] && typeof handlers[action] === 'function') {
@@ -442,7 +477,7 @@ function issueServerSession(folder, email) {
   var nowMs = Date.now();
   var cleanEmail = String(email || '').trim().toLowerCase();
 
-  // Bersihkan sesi kedaluwarsa & batasi maks 100 sesi aktif
+  // Bersihkan sesi kedaluwarsa & batasi maks 2000 sesi aktif
   var active = sessions.filter(function (s) {
     return s && s.token && Number(s.expiresAt || 0) > nowMs;
   });
@@ -456,7 +491,7 @@ function issueServerSession(folder, email) {
     expiresAt: expiresAt,
   });
 
-  if (active.length > 100) active = active.slice(0, 100);
+  if (active.length > 2000) active = active.slice(0, 2000);
   writeJsonFile(folder, SESSIONS_FILENAME, active);
   return { token: token, expiresAt: expiresAt };
 }
@@ -544,6 +579,10 @@ function verifyGoogleLogin(idToken) {
     }
 
     var record;
+    var requireApproval =
+      String(PropertiesService.getScriptProperties().getProperty('REQUIRE_ADMIN_APPROVAL') || '')
+        .trim()
+        .toLowerCase() === 'true';
     if (idx === -1) {
       var isFirstAdmin = isSuperAdmin || (adminEmails.length === 0 && users.length === 0);
       record = {
@@ -552,7 +591,8 @@ function verifyGoogleLogin(idToken) {
         name: tokenUser.name,
         picture: tokenUser.picture,
         role: isFirstAdmin ? 'Admin' : 'User',
-        status: isFirstAdmin ? 'Approved' : 'Pending',
+        status: isFirstAdmin || !requireApproval ? 'Approved' : 'Pending',
+        plan: isFirstAdmin ? 'Agency' : 'Trial',
         createdAt: now,
         lastLoginAt: now,
       };
@@ -562,9 +602,11 @@ function verifyGoogleLogin(idToken) {
       record.name = tokenUser.name || record.name;
       record.picture = tokenUser.picture || record.picture;
       record.lastLoginAt = now;
+      record.plan = normalizePlan(record.plan, record.role);
       if (isSuperAdmin) {
         record.role = 'Admin';
         record.status = 'Approved';
+        record.plan = 'Agency';
       }
       users[idx] = record;
     }
@@ -606,9 +648,11 @@ function checkSession(token) {
     return { ok: false, message: 'Akun tidak ditemukan. Silakan login ulang.' };
   }
 
+  record.plan = normalizePlan(record.plan, record.role);
   if (isSuperAdminEmail(record.email)) {
     record.role = 'Admin';
     record.status = 'Approved';
+    record.plan = 'Agency';
   }
 
   var pendingCount = users.filter(function (u) {
@@ -651,7 +695,7 @@ function listUsers(idToken) {
   };
 }
 
-function preApproveUser(idToken, email, name, role) {
+function preApproveUser(idToken, email, name, role, plan) {
   return withScriptLock(function () {
     var ctx = ensureAdminSession(idToken);
     var cleanEmail = String(email || '').trim().toLowerCase();
@@ -659,6 +703,7 @@ function preApproveUser(idToken, email, name, role) {
       return { ok: false, message: 'Alamat email Google tidak valid.' };
     }
     var cleanRole = role === 'Admin' ? 'Admin' : 'User';
+    var cleanPlan = normalizePlan(plan, cleanRole);
     var cleanName = String(name || cleanEmail.split('@')[0]).trim();
     var now = getSpreadsheetTimestamp();
 
@@ -678,12 +723,14 @@ function preApproveUser(idToken, email, name, role) {
         picture: '',
         role: cleanRole,
         status: 'Approved',
+        plan: cleanPlan,
         createdAt: now,
         lastLoginAt: '-',
       });
     } else {
       ctx.users[idx].status = 'Approved';
       ctx.users[idx].role = cleanRole;
+      ctx.users[idx].plan = cleanPlan;
       if (cleanName) ctx.users[idx].name = cleanName;
     }
 
@@ -716,6 +763,9 @@ function updateUserAccess(idToken, targetEmail, patch) {
         if (patch && (patch.role === 'Admin' || patch.role === 'User')) {
           ctx.users[i].role = patch.role;
         }
+        if (patch && (patch.plan === 'Trial' || patch.plan === 'Creator' || patch.plan === 'Agency')) {
+          ctx.users[i].plan = patch.plan;
+        }
         updated = true;
         break;
       }
@@ -731,7 +781,7 @@ function updateUserAccess(idToken, targetEmail, patch) {
     return {
       ok: true,
       users: ctx.users,
-      message: 'Status akses untuk ' + cleanTarget + ' berhasil diperbarui.',
+      message: 'Status akses & paket untuk ' + cleanTarget + ' berhasil diperbarui.',
     };
   });
 }
@@ -771,9 +821,10 @@ function listProjects(idToken) {
   });
 
   var projects = [];
-  mine.slice(0, 20).forEach(function (meta) {
-    var fileName = 'proj_' + meta.id + '.satset.json';
-    var data = readJsonFile(ctx.folder, fileName, null);
+  mine.slice(0, 50).forEach(function (meta) {
+    var primaryName = 'proj_' + meta.id + '.birumotion.json';
+    var legacyName = 'proj_' + meta.id + '.satset.json';
+    var data = readJsonFile(ctx.folder, primaryName, null) || readJsonFile(ctx.folder, legacyName, null);
     if (data && Array.isArray(data.scenes)) {
       projects.push(data);
     }
@@ -788,9 +839,10 @@ function listProjects(idToken) {
 
 function getProjectDetail(idToken, projectId) {
   var ctx = ensureApprovedSession(idToken);
-  var safeId = String(projectId || '').replace(/[^\w\-]/g, '');
-  var fileName = 'proj_' + safeId + '.satset.json';
-  var data = readJsonFile(ctx.folder, fileName, null);
+  var safeId = String(projectId || '').replace(/[^\w-]/g, '');
+  var data =
+    readJsonFile(ctx.folder, 'proj_' + safeId + '.birumotion.json', null) ||
+    readJsonFile(ctx.folder, 'proj_' + safeId + '.satset.json', null);
   if (!data) {
     return { ok: false, message: 'Proyek tidak ditemukan di Google Drive.' };
   }
@@ -811,8 +863,9 @@ function saveProject(idToken, projectObj) {
       return { ok: false, message: 'Data proyek tidak valid.' };
     }
 
-    var safeId = String(projectObj.id).replace(/[^\w\-]/g, '');
-    var fileName = 'proj_' + safeId + '.satset.json';
+    var safeId = String(projectObj.id).replace(/[^\w-]/g, '');
+    var fileName = 'proj_' + safeId + '.birumotion.json';
+    var legacyName = 'proj_' + safeId + '.satset.json';
     var now = getSpreadsheetTimestamp();
 
     projectObj.ownerEmail = ctx.tokenUser.email;
@@ -820,6 +873,11 @@ function saveProject(idToken, projectObj) {
     projectObj.updatedTs = Date.now();
 
     var driveFileId = writeJsonFile(ctx.folder, fileName, projectObj);
+    // Clean up legacy filename on upgrade save if present
+    var legacyFiles = ctx.folder.getFilesByName(legacyName);
+    while (legacyFiles.hasNext()) {
+      legacyFiles.next().setTrashed(true);
+    }
 
     var index = readJsonFile(ctx.folder, INDEX_FILENAME, []);
     var meta = {
@@ -860,7 +918,7 @@ function saveProject(idToken, projectObj) {
 function deleteProject(idToken, projectId) {
   return withScriptLock(function () {
     var ctx = ensureApprovedSession(idToken);
-    var safeId = String(projectId || '').replace(/[^\w\-]/g, '');
+    var safeId = String(projectId || '').replace(/[^\w-]/g, '');
     if (!safeId) {
       return { ok: false, message: 'ID proyek tidak valid.' };
     }
@@ -883,12 +941,13 @@ function deleteProject(idToken, projectId) {
       return { ok: false, message: 'Anda tidak memiliki izin menghapus proyek milik akun lain.' };
     }
 
-    // Trash all matching project JSON files in the folder
-    var fileName = 'proj_' + safeId + '.satset.json';
-    var files = ctx.folder.getFilesByName(fileName);
-    while (files.hasNext()) {
-      files.next().setTrashed(true);
-    }
+    // Trash both new & legacy matching project JSON files in the folder
+    ['proj_' + safeId + '.birumotion.json', 'proj_' + safeId + '.satset.json'].forEach(function (name) {
+      var files = ctx.folder.getFilesByName(name);
+      while (files.hasNext()) {
+        files.next().setTrashed(true);
+      }
+    });
     if (targetMeta && targetMeta.driveFileId) {
       try {
         DriveApp.getFileById(targetMeta.driveFileId).setTrashed(true);
@@ -911,7 +970,7 @@ function deleteProject(idToken, projectId) {
 }
 
 // ============================================================================
-// SERVER-SIDE GEMINI TTS PROXY (API KEY AMAN DI SCRIPT PROPERTIES)
+// SERVER-SIDE GEMINI TTS & JSON CHOREOGRAPHY PROXY (API KEY AMAN DI SCRIPT PROPERTIES)
 // ============================================================================
 
 function generateGeminiTts(idToken, scriptText, voiceId, speakingStyle) {
@@ -968,4 +1027,158 @@ function generateGeminiTts(idToken, scriptText, voiceId, speakingStyle) {
     mimeType: inline.mimeType || 'audio/pcm',
     data: inline.data,
   };
+}
+
+function generateGeminiJson(idToken, promptText) {
+  ensureApprovedSession(idToken);
+  var apiKey = String(PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return { ok: false, message: 'GEMINI_API_KEY belum diisi di Script Properties Apps Script.' };
+  }
+  if (!promptText || String(promptText).trim().length < 3) {
+    return { ok: false, message: 'Prompt kosong.' };
+  }
+
+  var endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  var payload = {
+    contents: [{ role: 'user', parts: [{ text: String(promptText) }] }],
+    generationConfig: {
+      temperature: 0.65,
+      responseMimeType: 'application/json',
+    },
+  };
+
+  var res = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  });
+
+  if (res.getResponseCode() !== 200) {
+    return {
+      ok: false,
+      message: 'Gemini JSON gagal (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 200),
+    };
+  }
+
+  var json = JSON.parse(res.getContentText());
+  var text =
+    json &&
+    json.candidates &&
+    json.candidates[0] &&
+    json.candidates[0].content &&
+    json.candidates[0].content.parts &&
+    json.candidates[0].content.parts[0] &&
+    json.candidates[0].content.parts[0].text;
+
+  if (!text) {
+    return { ok: false, message: 'Gemini tidak mengembalikan teks JSON.' };
+  }
+  return { ok: true, text: text };
+}
+
+// ============================================================================
+// PAYMENT GATEWAY WEBHOOK (Mayar.id / Lynk.id / Xendit / Midtrans)
+// ============================================================================
+
+function paymentWebhook(webhookPayload, providedSecret) {
+  return withScriptLock(function () {
+    var expectedSecret = String(
+      PropertiesService.getScriptProperties().getProperty('WEBHOOK_SECRET') || ''
+    ).trim();
+    var incomingSecret = String(providedSecret || '').trim();
+
+    if (!expectedSecret || incomingSecret !== expectedSecret) {
+      return { ok: false, message: 'WEBHOOK_SECRET tidak valid atau belum dikonfigurasi.' };
+    }
+
+    var p = webhookPayload || {};
+    var nested = p.data || p.payload || {};
+    var rawEmail =
+      p.customer_email ||
+      p.buyer_email ||
+      p.email ||
+      nested.customer_email ||
+      nested.buyer_email ||
+      nested.email ||
+      (nested.customer && nested.customer.email) ||
+      '';
+    var email = String(rawEmail || '').trim().toLowerCase();
+    if (!email || email.indexOf('@') === -1) {
+      return { ok: false, message: 'Email pembeli tidak ditemukan di payload webhook.' };
+    }
+
+    var name = String(
+      p.customer_name ||
+        p.buyer_name ||
+        nested.customer_name ||
+        (nested.customer && nested.customer.name) ||
+        email.split('@')[0]
+    ).trim();
+
+    var productLabel = String(
+      p.product_name ||
+        p.plan ||
+        nested.product_name ||
+        nested.productName ||
+        nested.description ||
+        p.external_id ||
+        ''
+    ).toLowerCase();
+    var amount = Number(
+      p.amount || nested.amount || nested.gross_amount || nested.total_amount || 0
+    );
+
+    var targetPlan =
+      amount >= 150000 ||
+      productLabel.indexOf('agency') !== -1 ||
+      productLabel.indexOf('reseller') !== -1
+        ? 'Agency'
+        : 'Creator';
+
+    var folder = getTargetDriveFolder();
+    var users = loadUsers(folder);
+    var now = getSpreadsheetTimestamp();
+    var idx = -1;
+    for (var i = 0; i < users.length; i++) {
+      if (String(users[i].email || '').toLowerCase() === email) {
+        idx = i;
+        break;
+      }
+    }
+
+    if (idx === -1) {
+      users.push({
+        id: 'usr_' + Utilities.getUuid().slice(0, 8),
+        email: email,
+        name: name,
+        picture: '',
+        role: 'User',
+        status: 'Approved',
+        plan: targetPlan,
+        createdAt: now,
+        lastLoginAt: '-',
+      });
+    } else {
+      users[idx].status = 'Approved';
+      users[idx].plan = targetPlan;
+      if (name && (!users[idx].name || users[idx].name === email.split('@')[0])) {
+        users[idx].name = name;
+      }
+    }
+
+    writeJsonFile(folder, USERS_FILENAME, users);
+    syncUsersToSheet(users);
+
+    return {
+      ok: true,
+      email: email,
+      plan: targetPlan,
+      message: 'Paket ' + targetPlan + ' berhasil diaktifkan untuk ' + email,
+    };
+  });
 }

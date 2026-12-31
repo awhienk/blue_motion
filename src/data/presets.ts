@@ -205,6 +205,10 @@ export const CHATGPT_IMAGE_STYLES = [
 
 export const VISUAL_TYPES: { id: SceneVisualType; label: string }[] = [
   { id: 'kinetic-hero', label: 'Tipografi Kinetik' },
+  { id: 'product-promo', label: 'Promo Produk & Harga' },
+  { id: 'bento-grid', label: 'Bento Grid Modern' },
+  { id: 'timeline-steps', label: 'Alur Langkah (01→03)' },
+  { id: 'chat-story', label: 'Testimoni / Chat Story' },
   { id: 'stat-chart', label: 'Grafik & Statistik' },
   { id: 'ui-card', label: 'Kartu UI / App' },
   { id: 'checklist', label: 'Daftar Poin / Checklist' },
@@ -374,7 +378,7 @@ export function createStarterProject(title = 'Rahasia Fokus 90 Menit Tanpa Distr
       },
       {
         id: 'idea-3',
-        title: '3 Kebiasaan Pagi Orang yang Kerjanya Selalu Sat-Set',
+        title: '3 Kebiasaan Pagi Orang yang Kerjanya Selalu Efektif',
         hook: 'Rahasia mereka selesai jam 2 siang bukan karena lembur, tapi pola pagi ini.',
         angle: 'Tips langkah konkret berbentuk checklist cepat',
         estimatedScenes: 6,
@@ -397,7 +401,9 @@ export function createStarterProject(title = 'Rahasia Fokus 90 Menit Tanpa Distr
       ambienceVolume: 85,
       bgmDataUrl: null,
       bgmFileName: '',
-      bgmVolume: 25,
+      bgmVolume: 28,
+      builtInBgmId: 'tech-pulse',
+      bgmAutoDuck: true,
       synced: true,
       sceneCuts: computeCumulativeCuts(scenes.map((s) => s.duration)),
     },
@@ -410,7 +416,7 @@ export function createStarterProject(title = 'Rahasia Fokus 90 Menit Tanpa Distr
       scope: 'all',
       anchor: 'bottom-center',
       posX: 50,
-      posY: 79,
+      posY: 74,
       rotation: 0,
       dragEnabled: false,
       sceneOverrides: {},
@@ -445,8 +451,8 @@ export function createStarterProject(title = 'Rahasia Fokus 90 Menit Tanpa Distr
     socialCopy: {
       tiktok: {
         caption:
-          'Sibuk seharian tapi kerjaan inti belum kelar? Coba teknik blok 90 menit ini biar kerjamu jauh lebih sat-set tanpa distraksi! Simpan dulu buat besok pagi.',
-        hashtags: '#produktivitas #tipskerja #fokus #deepwork #birumotion #satsetmotion',
+          'Sibuk seharian tapi kerjaan inti belum kelar? Coba teknik blok 90 menit ini biar kerjamu jauh lebih fokus tanpa distraksi! Simpan dulu buat besok pagi.',
+        hashtags: '#produktivitas #tipskerja #fokus #deepwork #birumotion #motiongraphics',
       },
       instagram: {
         caption:

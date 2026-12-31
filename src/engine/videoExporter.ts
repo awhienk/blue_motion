@@ -1,7 +1,10 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { computeCumulativeCuts } from '../data/presets';
 import type { Project, StyleDefinition } from '../data/types';
 import { getResolutionDimensions } from '../utils/formatters';
+import { scheduleProceduralSfxCue, synthesizeBuiltInBgmBuffer } from './audioEngine';
 import { preloadProjectImages, renderProjectFrame } from './canvasRenderer';
+import { collectSceneSfxEvents } from './satsetCodeRunner';
 
 export type ExportQuality = 'auto' | '720p' | '1080p' | '4k';
 
@@ -14,16 +17,22 @@ export interface ExportProgress {
 }
 
 /**
- * Decode and mix project Voiceover + BGM (looped) into a single stereo 48kHz AudioBuffer
- * so exported MP4/WebM files include crystal-clear synchronized sound.
+ * Decode and mix:
+ * 1) Project Voiceover
+ * 2) Custom uploaded BGM OR Built-in royalty-free procedural BGM (with RMS auto-ducking under voice!)
+ * 3) All Scene Transition SFX + all `s.sfx(...)` events harvested from procedural scene code
  */
 async function buildMixedAudioBuffer(
   project: Project,
   totalDuration: number
 ): Promise<AudioBuffer | null> {
   const hasVoice = Boolean(project.audio.audioDataUrl && project.audio.voiceVolume > 0);
-  const hasBgm = Boolean(project.audio.bgmDataUrl && project.audio.bgmVolume > 0);
-  if (!hasVoice && !hasBgm) return null;
+  const hasCustomBgm = Boolean(project.audio.bgmDataUrl && project.audio.bgmVolume > 0);
+  const builtInBgmId = project.audio.builtInBgmId || 'none';
+  const hasBuiltInBgm = !hasCustomBgm && builtInBgmId !== 'none' && project.audio.bgmVolume > 0;
+  const hasSfx = Boolean(project.audio.sfxEnabled && project.audio.sfxVolume > 0);
+
+  if (!hasVoice && !hasCustomBgm && !hasBuiltInBgm && !hasSfx) return null;
 
   try {
     const sampleRate = 48000;
@@ -41,9 +50,10 @@ async function buildMixedAudioBuffer(
     };
 
     let addedAny = false;
+    let voiceBuf: AudioBuffer | null = null;
 
     if (hasVoice && project.audio.audioDataUrl) {
-      const voiceBuf = await decodeSource(project.audio.audioDataUrl);
+      voiceBuf = await decodeSource(project.audio.audioDataUrl);
       if (voiceBuf) {
         const src = offline.createBufferSource();
         src.buffer = voiceBuf;
@@ -55,18 +65,103 @@ async function buildMixedAudioBuffer(
       }
     }
 
-    if (hasBgm && project.audio.bgmDataUrl) {
-      const bgmBuf = await decodeSource(project.audio.bgmDataUrl);
-      if (bgmBuf) {
-        const src = offline.createBufferSource();
-        src.buffer = bgmBuf;
-        src.loop = true;
-        const gain = offline.createGain();
-        gain.gain.value = Math.max(0, Math.min(1, project.audio.bgmVolume / 100));
-        src.connect(gain).connect(offline.destination);
-        src.start(0);
-        addedAny = true;
+    // BGM (custom upload or built-in procedural royalty-free track) + Auto-Ducking envelope
+    let bgmBuf: AudioBuffer | null = null;
+    if (hasCustomBgm && project.audio.bgmDataUrl) {
+      bgmBuf = await decodeSource(project.audio.bgmDataUrl);
+    } else if (hasBuiltInBgm) {
+      bgmBuf = synthesizeBuiltInBgmBuffer(offline, builtInBgmId, totalDuration);
+    }
+
+    if (bgmBuf) {
+      const src = offline.createBufferSource();
+      src.buffer = bgmBuf;
+      src.loop = hasCustomBgm;
+      const bgmGain = offline.createGain();
+      const baseVol = Math.max(0, Math.min(1, project.audio.bgmVolume / 100));
+
+      if (voiceBuf && project.audio.bgmAutoDuck !== false) {
+        // Compute 0.25s voice activity RMS chunks for smooth natural auto-ducking
+        const vData = voiceBuf.getChannelData(0);
+        const chunkSec = 0.25;
+        const chunkSamples = Math.floor(voiceBuf.sampleRate * chunkSec);
+        bgmGain.gain.setValueAtTime(baseVol, 0);
+        for (let t = 0; t < totalDuration; t += chunkSec) {
+          const sIdx = Math.floor(t * voiceBuf.sampleRate);
+          let sum = 0;
+          const end = Math.min(vData.length, sIdx + chunkSamples);
+          if (end > sIdx) {
+            for (let k = sIdx; k < end; k += 8) sum += vData[k] * vData[k];
+            const rms = Math.sqrt(sum / Math.max(1, (end - sIdx) / 8));
+            const targetVol = rms > 0.025 ? baseVol * 0.32 : baseVol * 0.9;
+            bgmGain.gain.linearRampToValueAtTime(targetVol, Math.min(totalDuration, t + chunkSec * 0.8));
+          } else {
+            bgmGain.gain.linearRampToValueAtTime(baseVol, Math.min(totalDuration, t + chunkSec * 0.8));
+          }
+        }
+      } else {
+        bgmGain.gain.value = baseVol;
       }
+
+      src.connect(bgmGain).connect(offline.destination);
+      src.start(0);
+      addedAny = true;
+    }
+
+    // Bake ALL Scene Transition SFX & procedural `s.sfx(...)` events into MP4 audio!
+    if (hasSfx) {
+      const sfxVol = Math.max(0.05, Math.min(1, project.audio.sfxVolume / 100));
+      const cuts = computeCumulativeCuts(project.scenes.map((s) => Math.max(0.5, s.duration || 4)));
+
+      project.scenes.forEach((sc, idx) => {
+        const sceneStart = cuts[idx] || 0;
+        const sceneDur = Math.max(0.5, sc.duration || 4);
+
+        // Transition whoosh/pop between scenes
+        if (idx > 0 && sceneStart < totalDuration - 0.1) {
+          scheduleProceduralSfxCue(
+            offline,
+            offline.destination,
+            project.audio.sfxMode === 'cinematic' ? 'whoosh' : 'pop',
+            sceneStart,
+            sfxVol * 0.85,
+            project.audio.sfxMode,
+            idx
+          );
+          addedAny = true;
+        }
+
+        // Scene-specific s.sfx(...) events or soft entrance pop on standard cards
+        const events = collectSceneSfxEvents(sc.code, sceneDur);
+        if (events.length > 0) {
+          events.forEach((ev) => {
+            const at = sceneStart + ev.atSec;
+            if (at >= 0 && at < totalDuration - 0.05) {
+              scheduleProceduralSfxCue(
+                offline,
+                offline.destination,
+                ev.name,
+                at,
+                sfxVol * ev.volume,
+                project.audio.sfxMode,
+                idx
+              );
+              addedAny = true;
+            }
+          });
+        } else if (sceneStart + 0.15 < totalDuration) {
+          scheduleProceduralSfxCue(
+            offline,
+            offline.destination,
+            'pop',
+            sceneStart + 0.15,
+            sfxVol * 0.55,
+            project.audio.sfxMode,
+            idx
+          );
+          addedAny = true;
+        }
+      });
     }
 
     if (!addedAny) return null;
@@ -76,19 +171,15 @@ async function buildMixedAudioBuffer(
   }
 }
 
-/**
- * Render the entire motion-graphics project to a real downloadable MP4 file
- * directly in the browser using WebCodecs (H.264 + AAC via mp4-muxer), with automatic
- * MediaRecorder (video + mixed audio) fallback if WebCodecs is unsupported.
- */
 export async function exportProjectToMp4(params: {
   project: Project;
   style: StyleDefinition;
   quality: ExportQuality;
+  isTrialPlan?: boolean;
   onProgress: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
-  const { project, style, quality, onProgress, signal } = params;
+  const { project, style, quality, isTrialPlan, onProgress, signal } = params;
   const { width, height } = getResolutionDimensions(project.aspectRatio, quality);
   const fps = 30;
   const totalDuration = Math.max(
@@ -102,7 +193,7 @@ export async function exportProjectToMp4(params: {
     percent: 2,
     currentFrame: 0,
     totalFrames,
-    message: 'Memuat font, aset visual & mencampur audio proyek...',
+    message: 'Memuat font, aset visual, SFX & musik latar (Auto-Ducking)...',
   });
 
   await document.fonts.ready;
@@ -143,12 +234,13 @@ export async function exportProjectToMp4(params: {
           mixedAudio,
           project,
           style,
+          isTrialPlan,
           onProgress,
           signal,
         });
       }
     } catch {
-      // Gracefully fall back to MediaRecorder below
+      // Fall back to MediaRecorder
     }
   }
 
@@ -163,6 +255,7 @@ export async function exportProjectToMp4(params: {
     mixedAudio,
     project,
     style,
+    isTrialPlan,
     onProgress,
     signal,
   });
@@ -180,6 +273,7 @@ async function renderWithWebCodecs(params: {
   mixedAudio: AudioBuffer | null;
   project: Project;
   style: StyleDefinition;
+  isTrialPlan?: boolean;
   onProgress: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' }> {
@@ -195,11 +289,11 @@ async function renderWithWebCodecs(params: {
     mixedAudio,
     project,
     style,
+    isTrialPlan,
     onProgress,
     signal,
   } = params;
 
-  // Check if WebCodecs AudioEncoder supports AAC (`mp4a.40.2`)
   let canEncodeAudio = false;
   if (mixedAudio && typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined') {
     try {
@@ -261,7 +355,9 @@ async function renderWithWebCodecs(params: {
     if (encodeError) throw encodeError;
 
     const timeSec = frameIdx / fps;
-    renderProjectFrame(ctx, width, height, project, style, timeSec);
+    renderProjectFrame(ctx, width, height, project, style, timeSec, {
+      forceTrialBadge: Boolean(isTrialPlan),
+    });
 
     const videoFrame = new VideoFrame(canvas, {
       timestamp: frameIdx * frameDurationUs,
@@ -296,20 +392,19 @@ async function renderWithWebCodecs(params: {
     currentFrame: totalFrames,
     totalFrames,
     message: canEncodeAudio
-      ? 'Menyematkan audio narator & musik ke MP4...'
+      ? 'Menyematkan narator, SFX transisi & musik ke MP4...'
       : 'Mengemas file video MP4...',
   });
 
   await encoder.flush();
   encoder.close();
 
-  // Encode & mux AAC audio track if available
   if (canEncodeAudio && mixedAudio) {
     try {
       const audioEncoder = new AudioEncoder({
         output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
         error: () => {
-          // Non-fatal: continue with video track
+          // Non-fatal
         },
       });
       audioEncoder.configure({
@@ -326,7 +421,6 @@ async function renderWithWebCodecs(params: {
 
       for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
         const count = Math.min(chunkFrames, totalSamples - offset);
-        // Planar Float32 layout (`f32-planar`)
         const planar = new Float32Array(count * channels);
         for (let ch = 0; ch < channels; ch++) {
           const chData = mixedAudio.getChannelData(ch);
@@ -346,7 +440,7 @@ async function renderWithWebCodecs(params: {
       await audioEncoder.flush();
       audioEncoder.close();
     } catch {
-      // If browser AAC encoding fails mid-way, finalize video cleanly
+      // Finalize cleanly with video track
     }
   }
 
@@ -357,7 +451,7 @@ async function renderWithWebCodecs(params: {
     percent: 100,
     currentFrame: totalFrames,
     totalFrames,
-    message: canEncodeAudio ? 'Video MP4 + Audio siap diunduh!' : 'Video MP4 siap diunduh!',
+    message: canEncodeAudio ? 'Video MP4 + Narator + SFX + BGM siap diunduh!' : 'Video MP4 siap diunduh!',
   });
 
   return {
@@ -377,6 +471,7 @@ async function renderWithMediaRecorder(params: {
   mixedAudio: AudioBuffer | null;
   project: Project;
   style: StyleDefinition;
+  isTrialPlan?: boolean;
   onProgress: (p: ExportProgress) => void;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
@@ -391,6 +486,7 @@ async function renderWithMediaRecorder(params: {
     mixedAudio,
     project,
     style,
+    isTrialPlan,
     onProgress,
     signal,
   } = params;
@@ -398,7 +494,6 @@ async function renderWithMediaRecorder(params: {
   const videoStream = canvas.captureStream(fps);
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
 
-  // Attach synchronized mixed audio stream to MediaRecorder if audio exists
   let liveAudioCtx: AudioContext | null = null;
   let liveSource: AudioBufferSourceNode | null = null;
   if (mixedAudio) {
@@ -457,14 +552,16 @@ async function renderWithMediaRecorder(params: {
         recorder.stop();
         return resolve();
       }
-      renderProjectFrame(ctx, width, height, project, style, elapsedSec);
+      renderProjectFrame(ctx, width, height, project, style, elapsedSec, {
+        forceTrialBadge: Boolean(isTrialPlan),
+      });
       const currentFrame = Math.min(totalFrames, Math.floor(elapsedSec * fps));
       onProgress({
         phase: 'rendering',
         percent: Math.min(96, Math.round(5 + (elapsedSec / totalDuration) * 90)),
         currentFrame,
         totalFrames,
-        message: `Merekam video + audio (${elapsedSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
+        message: `Merekam video + audio + SFX (${elapsedSec.toFixed(1)}s / ${totalDuration.toFixed(1)}s)...`,
       });
       requestAnimationFrame(tick);
     };
@@ -477,7 +574,7 @@ async function renderWithMediaRecorder(params: {
     percent: 100,
     currentFrame: totalFrames,
     totalFrames,
-    message: 'Video + Audio selesai dirender!',
+    message: 'Video + Audio + SFX selesai dirender!',
   });
 
   return {

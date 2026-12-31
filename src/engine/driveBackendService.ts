@@ -3,6 +3,7 @@ import type {
   AuthUser,
   Project,
   UserAccessStatus,
+  UserPlan,
   UserRole,
 } from '../data/types';
 import { getDatabaseTimestamp, uid } from '../utils/formatters';
@@ -107,6 +108,7 @@ function getDefaultDemoUsers(): AuthUser[] {
       picture: '',
       role: 'Admin',
       status: 'Approved',
+      plan: 'Agency',
       createdAt: now,
       lastLoginAt: now,
     },
@@ -117,6 +119,7 @@ function getDefaultDemoUsers(): AuthUser[] {
       picture: '',
       role: 'User',
       status: 'Pending',
+      plan: 'Trial',
       createdAt: now,
       lastLoginAt: now,
     },
@@ -127,6 +130,7 @@ function getDefaultDemoUsers(): AuthUser[] {
       picture: '',
       role: 'User',
       status: 'Approved',
+      plan: 'Creator',
       createdAt: now,
       lastLoginAt: now,
     },
@@ -259,7 +263,8 @@ export async function verifyGoogleLoginWithBackend(
       name: String(payload?.name || email.split('@')[0]),
       picture: String(payload?.picture || ''),
       role: hasRealAdmin ? 'User' : 'Admin',
-      status: hasRealAdmin ? 'Pending' : 'Approved',
+      status: 'Approved',
+      plan: hasRealAdmin ? 'Trial' : 'Agency',
       createdAt: now,
       lastLoginAt: now,
     };
@@ -269,6 +274,7 @@ export async function verifyGoogleLoginWithBackend(
     found.name = String(payload?.name || found.name);
     found.picture = String(payload?.picture || found.picture);
     found.lastLoginAt = now;
+    if (!found.plan) found.plan = found.role === 'Admin' ? 'Agency' : 'Trial';
     saveDemoUsers(users);
   }
 
@@ -308,6 +314,59 @@ function decodeJwtPayloadUnsafe(jwt: string): Record<string, unknown> | null {
 }
 
 /**
+ * Instant Free Trial local session for Landing Page visitors (zero wait for Admin approval).
+ */
+export function registerLocalTrialSession(): AuthSession {
+  const now = getDatabaseTimestamp();
+  const existing = loadCachedSession();
+  if (existing && existing.user.id === 'usr_trial_local' && existing.user.status === 'Approved') {
+    return existing;
+  }
+  const trialUser: AuthUser = {
+    id: 'usr_trial_local',
+    email: 'trial@lokal.birumotion',
+    name: 'Kreator Trial',
+    picture: '',
+    role: 'User',
+    status: 'Approved',
+    plan: 'Trial',
+    exportsUsed: 0,
+    createdAt: now,
+    lastLoginAt: now,
+  };
+  const session: AuthSession = {
+    user: trialUser,
+    idToken: 'bm_sess_trial_local',
+    isDemoMode: true,
+    pendingCount: 0,
+  };
+  saveCachedSession(session);
+  return session;
+}
+
+/**
+ * Updates active local/demo session plan (useful for previewing Trial/Creator/Agency tiers).
+ */
+export function upgradeLocalSessionPlan(session: AuthSession, plan: UserPlan): AuthSession {
+  const updated: AuthSession = {
+    ...session,
+    user: {
+      ...session.user,
+      plan,
+      status: 'Approved',
+    },
+  };
+  if (session.isDemoMode) {
+    const users = loadDemoUsers();
+    const clean = session.user.email.toLowerCase();
+    const next = users.map((u) => (u.email.toLowerCase() === clean ? { ...u, plan } : u));
+    saveDemoUsers(next);
+  }
+  saveCachedSession(updated);
+  return updated;
+}
+
+/**
  * Local Demo Login helper (for testing Admin, Pending User, or Approved User before deploying Google OAuth)
  */
 export function loginAsDemoAccount(preset: 'admin' | 'pending' | 'approved'): AuthSession {
@@ -334,6 +393,7 @@ export function loginAsDemoAccount(preset: 'admin' | 'pending' | 'approved'): Au
       picture: '',
       role: preset === 'admin' ? 'Admin' : 'User',
       status: preset === 'pending' ? 'Pending' : 'Approved',
+      plan: preset === 'admin' ? 'Agency' : preset === 'approved' ? 'Creator' : 'Trial',
       createdAt: now,
       lastLoginAt: now,
     };
@@ -443,6 +503,7 @@ export async function preApproveUserInBackend(
       picture: '',
       role,
       status: 'Approved',
+      plan: role === 'Admin' ? 'Agency' : 'Trial',
       createdAt: now,
       lastLoginAt: '-',
     });
@@ -462,7 +523,7 @@ export async function updateUserAccessInBackend(
   driveBackendUrl: string,
   session: AuthSession,
   targetEmail: string,
-  patch: { status?: UserAccessStatus; role?: UserRole }
+  patch: { status?: UserAccessStatus; role?: UserRole; plan?: UserPlan }
 ): Promise<{ ok: boolean; users: AuthUser[]; message: string }> {
   if (!session.isDemoMode && driveBackendUrl.trim()) {
     const res = await callGasBackend(driveBackendUrl, 'updateUserAccess', [

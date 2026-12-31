@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   CheckCircle2,
   Clock,
   Film,
@@ -53,6 +54,8 @@ interface AuthGateProps {
   session: AuthSession | null;
   onAuthenticated: (session: AuthSession, message: string) => void;
   onLogout: () => void;
+  onBackToLanding?: () => void;
+  onStartTrial?: () => void;
 }
 
 export function AuthGate({
@@ -60,6 +63,8 @@ export function AuthGate({
   session,
   onAuthenticated,
   onLogout,
+  onBackToLanding,
+  onStartTrial,
 }: AuthGateProps) {
   const googleBtnRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
@@ -312,6 +317,29 @@ export function AuthGate({
               </div>
             )}
           </div>
+
+          {(onStartTrial || onBackToLanding) && (
+            <div className="space-y-2 pt-1">
+              {onStartTrial && (
+                <button
+                  type="button"
+                  onClick={onStartTrial}
+                  className="w-full py-2.5 px-4 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> Coba Studio Gratis Tanpa Login
+                </button>
+              )}
+              {onBackToLanding && (
+                <button
+                  type="button"
+                  onClick={onBackToLanding}
+                  className="w-full py-2 px-4 rounded-xl text-slate-600 hover:bg-slate-50 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Kembali ke Halaman Utama
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Local Demo Access Buttons (DEV localhost only — never rendered in production Vercel builds) */}
           {isDevMode && (

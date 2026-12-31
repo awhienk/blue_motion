@@ -1,8 +1,10 @@
 import {
   Cloud,
+  Crown,
   Download,
   HelpCircle,
   KeyRound,
+  LayoutTemplate,
   Loader2,
   LogOut,
   PanelRightClose,
@@ -12,7 +14,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
-import type { AppSettings, AuthSession, Project } from '../data/types';
+import type { AppSettings, AuthSession, Project, UserPlan } from '../data/types';
 import { APP_BUILD_TIME, APP_CHANGELOG, APP_VERSION } from '../version';
 
 interface HeaderProps {
@@ -23,6 +25,8 @@ interface HeaderProps {
   syncingDrive: boolean;
   onChangeTitle: (title: string) => void;
   onToggleGuided: () => void;
+  onOpenTemplateGallery: () => void;
+  onOpenUpgradeModal: () => void;
   onOpenSettings: () => void;
   onOpenAdminPanel: () => void;
   onSaveToDrive: () => void;
@@ -39,6 +43,8 @@ export function Header({
   syncingDrive,
   onChangeTitle,
   onToggleGuided,
+  onOpenTemplateGallery,
+  onOpenUpgradeModal,
   onOpenSettings,
   onOpenAdminPanel,
   onSaveToDrive,
@@ -48,6 +54,7 @@ export function Header({
 }: HeaderProps) {
   const hasGeminiKey = Boolean((settings.geminiApiKey || settings.apiKey).trim());
   const isAdmin = session.user.role === 'Admin';
+  const effectivePlan: UserPlan = isAdmin ? 'Agency' : session.user.plan || 'Trial';
   const hasDriveBackend = Boolean(settings.driveBackendUrl.trim()) && !session.isDemoMode;
 
   const showVersionDialog = () => {
@@ -129,7 +136,7 @@ export function Header({
           type="button"
           onClick={onToggleGuided}
           title="Nyalakan atau matikan tips panduan langkah demi langkah"
-          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+          className={`hidden sm:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
             settings.guidedMode
               ? 'bg-blue-50 text-blue-700 border-blue-300'
               : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -137,6 +144,34 @@ export function Header({
         >
           <HelpCircle className="w-3.5 h-3.5" />
           <span className="hidden xl:inline">Panduan</span>
+        </button>
+
+        {/* Commercial Template Gallery (also available on mobile bottom nav) */}
+        <button
+          type="button"
+          onClick={onOpenTemplateGallery}
+          title="Buka 9 Template Komersial Siap Jual"
+          className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors"
+        >
+          <LayoutTemplate className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Template</span>
+        </button>
+
+        {/* Clickable Plan Badge */}
+        <button
+          type="button"
+          onClick={onOpenUpgradeModal}
+          title={`Paket aktif: ${effectivePlan} (klik untuk lihat / upgrade paket)`}
+          className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold border transition-colors ${
+            effectivePlan === 'Agency'
+              ? 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+              : effectivePlan === 'Creator'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+              : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+          }`}
+        >
+          <Crown className="w-3 h-3" />
+          <span>{effectivePlan === 'Trial' ? 'Trial · Upgrade' : effectivePlan}</span>
         </button>
 
         {/* Save to Google Drive */}
@@ -149,7 +184,7 @@ export function Header({
               ? 'Simpan proyek aktif ke Google Drive'
               : 'Simpan ke Google Drive (atur URL Apps Script di Pengaturan)'
           }
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+          className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
             hasDriveBackend
               ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
               : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
@@ -160,7 +195,7 @@ export function Header({
           ) : (
             <Cloud className="w-3.5 h-3.5" />
           )}
-          <span className="hidden md:inline">
+          <span className="hidden xl:inline">
             {syncingDrive ? 'Menyimpan...' : hasDriveBackend ? 'Simpan Drive' : 'Drive'}
           </span>
         </button>
@@ -169,7 +204,7 @@ export function Header({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="Pengaturan Gemini TTS Key & Google Drive"
+          title="Pengaturan Gemini TTS Key, Brand Kit & Google Drive"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
             hasGeminiKey
               ? 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
@@ -181,8 +216,8 @@ export function Header({
           ) : (
             <KeyRound className="w-3.5 h-3.5 text-amber-600" />
           )}
-          <span className="hidden md:inline">
-            {hasGeminiKey ? 'Gemini TTS ✓' : 'Atur Gemini TTS'}
+          <span className="hidden xl:inline">
+            {hasGeminiKey ? 'AI / TTS ✓' : 'Pengaturan'}
           </span>
         </button>
 
@@ -191,7 +226,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenAdminPanel}
-            title="Panel Admin: Kelola persetujuan akun Google"
+            title="Panel Admin: Kelola persetujuan & paket akun Google"
             className="relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors"
           >
             <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
@@ -233,8 +268,8 @@ export function Header({
           <button
             type="button"
             onClick={onLogout}
-            title="Keluar dari akun Google"
-            aria-label="Keluar dari akun Google"
+            title="Keluar dari akun"
+            aria-label="Keluar dari akun"
             className="p-1.5 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -245,7 +280,7 @@ export function Header({
           type="button"
           onClick={onToggleDrawer}
           title={drawerOpen ? 'Tutup panel proyek' : 'Buka panel proyek'}
-          className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700 transition-colors"
+          className="hidden lg:inline-flex p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-blue-50 hover:text-blue-700 transition-colors"
         >
           {drawerOpen ? <PanelRightClose className="w-4 h-4" /> : <PanelRightOpen className="w-4 h-4" />}
         </button>

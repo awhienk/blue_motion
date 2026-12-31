@@ -6,6 +6,7 @@ import {
   ClipboardPaste,
   ImagePlus,
   Layers,
+  LayoutTemplate,
   Mic,
   Palette,
   Sparkles,
@@ -26,6 +27,7 @@ import {
 import type {
   AiProvider,
   AppSettings,
+  BrandKitItem,
   IdeaCandidate,
   Project,
   SendMethod,
@@ -43,6 +45,8 @@ interface Step1Props {
   onUpdateProject: (patch: Partial<Project>) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onOpenStyleGallery: () => void;
+  onOpenTemplateGallery?: () => void;
+  onApplyBrandKit?: (kit: BrandKitItem) => void;
   onGenerateAuto: () => void;
   onSelectIdea: (idea: IdeaCandidate) => void;
   onSendToExternalAi: (provider: AiProvider, method: SendMethod) => void;
@@ -59,6 +63,8 @@ export function Step1LeftPanel({
   onUpdateProject,
   onUpdateSettings,
   onOpenStyleGallery,
+  onOpenTemplateGallery,
+  onApplyBrandKit,
   onGenerateAuto,
   onSendToExternalAi,
   onCopyPrompt,
@@ -117,6 +123,23 @@ export function Step1LeftPanel({
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-4">
+        {onOpenTemplateGallery && (
+          <button
+            type="button"
+            onClick={onOpenTemplateGallery}
+            className="w-full p-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-sky-500 hover:from-blue-700 hover:to-sky-600 text-white text-left flex items-center gap-2.5 shadow-sm shadow-blue-600/20 transition-all"
+          >
+            <div className="w-8 h-8 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
+              <LayoutTemplate className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-extrabold truncate">Pakai Template Komersial</div>
+              <div className="text-[10px] text-blue-100 truncate">9 niche siap jual + koreografi s.*</div>
+            </div>
+            <ArrowRight className="w-4 h-4 shrink-0" />
+          </button>
+        )}
+
         {/* 1. Mulai dari */}
         <section className="space-y-1.5">
           <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
@@ -566,6 +589,29 @@ export function Step1LeftPanel({
           </button>
           {brandOpen && (
             <div className="p-2.5 pt-2 space-y-2.5 border-t border-slate-100">
+              {onApplyBrandKit && (settings.brandKits?.length || 0) > 0 && (
+                <div className="space-y-1 pb-2 border-b border-slate-100">
+                  <label className="text-[10px] font-bold text-indigo-700 uppercase">
+                    Brand Kit Klien Tersimpan
+                  </label>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const kit = (settings.brandKits || []).find((k) => k.id === e.target.value);
+                      if (kit) onApplyBrandKit(kit);
+                      e.target.value = '';
+                    }}
+                    className="w-full px-2.5 py-1.5 text-xs font-semibold bg-indigo-50/70 border border-indigo-200 text-indigo-900 rounded-lg outline-none"
+                  >
+                    <option value="">Pilih Brand Kit klien…</option>
+                    {(settings.brandKits || []).map((kit) => (
+                      <option key={kit.id} value={kit.id}>
+                        {kit.name} ({kit.watermarkText || kit.font})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <label className="flex items-center justify-between text-xs font-semibold text-slate-700 cursor-pointer">
                 <span>Pakai warna brand khusus</span>
                 <input
@@ -736,6 +782,7 @@ export function Step1CenterStage({
   activeStyle,
   onSelectIdea,
   onOpenStyleGallery,
+  onOpenTemplateGallery,
   onGenerateAuto,
   onGoNextStep,
   isGenerating,
@@ -786,13 +833,25 @@ export function Step1CenterStage({
               <p className="text-xs text-slate-500 max-w-md">{activeStyle.description}</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onOpenStyleGallery}
-            className="px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold transition-colors"
-          >
-            Buka Galeri Gaya (100+)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenTemplateGallery && (
+              <button
+                type="button"
+                onClick={onOpenTemplateGallery}
+                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5" />
+                9 Template Komersial
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenStyleGallery}
+              className="px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-bold transition-colors"
+            >
+              Buka Galeri Gaya (100+)
+            </button>
+          </div>
         </div>
 
         {/* Mode-specific center content */}

@@ -13,7 +13,14 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AppSettings, AuthSession, AuthUser, UserAccessStatus, UserRole } from '../data/types';
+import type {
+  AppSettings,
+  AuthSession,
+  AuthUser,
+  UserAccessStatus,
+  UserPlan,
+  UserRole,
+} from '../data/types';
 import {
   deleteUserInBackend,
   listUsersFromBackend,
@@ -101,7 +108,8 @@ export function AdminUsersModal({
       return (
         u.email.toLowerCase().includes(q) ||
         u.name.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q)
+        u.role.toLowerCase().includes(q) ||
+        (u.plan || '').toLowerCase().includes(q)
       );
     });
   }, [users, filter, query]);
@@ -133,7 +141,7 @@ export function AdminUsersModal({
 
   const handleUpdate = async (
     targetEmail: string,
-    patch: { status?: UserAccessStatus; role?: UserRole }
+    patch: { status?: UserAccessStatus; role?: UserRole; plan?: UserPlan }
   ) => {
     setBusyEmail(targetEmail);
     try {
@@ -391,6 +399,9 @@ export function AdminUsersModal({
                                 ? 'Menunggu'
                                 : 'Diblokir'}
                             </span>
+                            <span className="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                              {u.plan || (u.role === 'Admin' ? 'Agency' : 'Trial')}
+                            </span>
                           </div>
                           <div className="text-[11px] text-slate-500 truncate">
                             {u.email} · Daftar: {formatDateApp(u.createdAt)}
@@ -399,7 +410,20 @@ export function AdminUsersModal({
                       </div>
 
                       {/* Admin Quick Actions */}
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <select
+                          aria-label={`Pilih paket untuk ${u.email}`}
+                          disabled={isBusy}
+                          value={u.plan || (u.role === 'Admin' ? 'Agency' : 'Trial')}
+                          onChange={(e) =>
+                            handleUpdate(u.email, { plan: e.target.value as UserPlan })
+                          }
+                          className="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700 outline-none focus:border-blue-500"
+                        >
+                          <option value="Trial">Trial</option>
+                          <option value="Creator">Creator</option>
+                          <option value="Agency">Agency</option>
+                        </select>
                         {u.status !== 'Approved' && (
                           <button
                             type="button"

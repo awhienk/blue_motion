@@ -105,7 +105,7 @@ export interface StyleDefinition {
   id: string;
   name: string;
   category: Exclude<StyleCategory, 'Semua'>;
-  /** Optional multi-category tags so styles appear across all matching SatsetMotion categories */
+  /** Optional multi-category tags so styles appear across all matching BiruMotion categories */
   categories?: Exclude<StyleCategory, 'Semua'>[];
   mode: '2D' | '3D';
   description: string;
@@ -126,7 +126,20 @@ export type SceneVisualType =
   | 'character-story'
   | 'icon-spotlight'
   | 'photo-showcase'
-  | 'chapter-title';
+  | 'chapter-title'
+  | 'product-promo'
+  | 'bento-grid'
+  | 'timeline-steps'
+  | 'chat-story';
+
+export type BuiltInBgmId =
+  | 'none'
+  | 'umkm-upbeat'
+  | 'cinematic-inspire'
+  | 'tech-pulse'
+  | 'lofi-focus'
+  | 'acoustic-warm'
+  | 'epic-drive';
 
 export interface BgSpecEntry {
   top: string;
@@ -259,6 +272,8 @@ export interface AudioConfig {
   bgmDataUrl: string | null;
   bgmFileName: string;
   bgmVolume: number;
+  builtInBgmId?: BuiltInBgmId;
+  bgmAutoDuck?: boolean;
   synced: boolean;
   sceneCuts: number[]; // cumulative start timestamps per scene
 }
@@ -276,6 +291,18 @@ export interface BrandColorConfig {
   primary: string;
   secondary: string;
   accent: string;
+}
+
+export interface BrandKitItem {
+  id: string;
+  name: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  font: string;
+  watermarkText: string;
+  logoDataUrl: string | null;
+  ctaNotes: string;
 }
 
 export interface CharacterConfig {
@@ -330,6 +357,7 @@ export type ApiMode = 'openai-compatible' | 'gemini-native';
 
 export type UserRole = 'Admin' | 'User';
 export type UserAccessStatus = 'Approved' | 'Pending' | 'Blocked';
+export type UserPlan = 'Trial' | 'Creator' | 'Agency';
 
 export interface AuthUser {
   id: string;
@@ -338,20 +366,23 @@ export interface AuthUser {
   picture: string;
   role: UserRole;
   status: UserAccessStatus;
+  plan?: UserPlan;
+  exportsUsed?: number;
+  aiCredits?: number;
   createdAt: string;
   lastLoginAt: string;
 }
 
 export interface AuthSession {
   user: AuthUser;
-  /** Held strictly in memory — never persisted to localStorage! */
+  /** Held strictly in memory or opaque server token — never raw Google JWT in localStorage */
   idToken: string;
   isDemoMode: boolean;
   pendingCount: number;
 }
 
 export interface AppSettings {
-  /** Primary Gemini API Key (khusus Gemini TTS seperti SatsetMotion + opsional AI teks) */
+  /** Primary Gemini API Key (khusus Gemini TTS + opsional AI teks/koreografi) */
   geminiApiKey: string;
   /** Google OAuth 2.0 Client ID (Sign In With Google / GIS) */
   googleClientId: string;
@@ -369,4 +400,8 @@ export interface AppSettings {
   guidedMode: boolean;
   globalLogoDataUrl: string | null;
   globalCtaNotes: string;
+  brandKits?: BrandKitItem[];
+  checkoutCreatorUrl?: string;
+  checkoutAgencyUrl?: string;
+  supportWhatsapp?: string;
 }

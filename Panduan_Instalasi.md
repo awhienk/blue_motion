@@ -1,103 +1,74 @@
-# Panduan Instalasi & Deploy — BiruMotion Studio (Google Drive + Google Login + Vercel)
+# Panduan Instalasi & Deploy — BiruMotion Studio v2.0.0
 
-Panduan langkah demi langkah untuk menjalankan **BiruMotion Studio** secara gratis (\$0 biaya server) menggunakan **GitHub + Vercel** (Frontend HTTPS) dan **Google Drive + Google Apps Script** (penyimpanan data login, whitelist Admin, dan proyek video `.satset.json`).
+Panduan lengkap menjalankan **BiruMotion Studio v2.0.0** di **GitHub + Vercel** (Frontend HTTPS + Proxy Serverless `/api/ai`) serta **Google Drive + Google Sheets + Apps Script** (Auth Google, sinkronisasi proyek `.birumotion.json`, dan webhook pembayaran otomatis).
 
 ---
 
 ## Ringkasan Arsitektur
 ```text
-[ Browser / HP Pengguna ]
+[ Browser / HP Pengguna (Desktop 3-Kolom & Mobile Tab Bawah) ]
         │
-        ▼ (HTTPS di Vercel + Sign In With Google / GIS)
-[ Frontend React + Vite (Vercel) ]
+        ├──► IndexedDB Lokal (`birumotion_studio_db`: full audio, BGM & foto)
         │
-        ├──► Gemini API (khusus TTS suara narator Indonesia: gemini-2.5-flash-preview-tts)
+        ├──► Vercel Serverless Proxy (`/api/ai` — GEMINI_API_KEY aman di server)
+        │         └── Gemini 2.5 Flash (Koreografi s.* & TTS suara Indonesia)
         │
         ▼ (POST text/plain;charset=utf-8)
-[ Backend Google Apps Script (backend/Code.gs) ]
-        │
+[ Backend Google Apps Script (`backend/Code.gs`) ]
+        ├──► Webhook Pembayaran (Mayar.id / Lynk.id / Xendit / Midtrans via WEBHOOK_SECRET)
         ▼ (1 Folder Google Drive Eksisting: DRIVE_FOLDER_ID)
-[ Google Drive ]
-  ├── birumotion_users.json           (Daftar akun Google: Admin / Approved / Pending / Blocked)
+[ Google Drive + Mirror Google Sheets ]
+  ├── birumotion_users.json           (Admin / Approved / Pending / Blocked + Plan)
   ├── birumotion_projects_index.json  (Indeks daftar proyek lintas perangkat)
-  └── proj_<id>.satset.json           (Data proyek lengkap: scene, kode s.*, foto, audio)
+  ├── birumotion_sessions.json        (Hingga 2.000 sesi aktif)
+  └── proj_<id>.birumotion.json       (Kompatibel mundur membaca format lama)
 ```
 
 ---
 
 ## Langkah 1: Siapkan 1 Folder Google Drive Eksisting
-1. Buka [Google Drive](https://drive.google.com).
-2. Buat 1 folder baru secara manual (misalnya: `BiruMotion_Database`).
-3. Buka folder tersebut lalu salin **Folder ID** dari URL browser:
-   - Contoh URL: `https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWxYz`
-   - **DRIVE_FOLDER_ID** = `1AbCdEfGhIjKlMnOpQrStUvWxYz`
+1. Buat 1 folder manual di [Google Drive](https://drive.google.com) (misal: `BiruMotion_Database`).
+2. Salin **Folder ID** dari URL browser untuk variabel `DRIVE_FOLDER_ID`.
 
----
-
-## Langkah 2: Buat Google OAuth 2.0 Client ID (Login Akun Google)
+## Langkah 2: Buat Google OAuth 2.0 Client ID (GIS)
 1. Buka [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials).
-2. Buat Project baru (misal: `BiruMotion Studio`) atau pilih project yang sudah ada.
-3. Buka **OAuth consent screen** → pilih **External** → isi nama aplikasi (`BiruMotion Studio`) dan email dukungan → Simpan.
-4. Kembali ke **Credentials** → klik **+ CREATE CREDENTIALS** → **OAuth client ID**:
-   - Application type: **Web application**
-   - Name: `BiruMotion Web`
-   - **Authorized JavaScript origins** — tambahkan keduanya:
-     - `http://localhost:5173` (untuk pengembangan lokal)
-     - `https://nama-app-anda.vercel.app` (nanti setelah deploy Vercel)
-5. Klik **Create**, lalu salin **Client ID** (`xxxx.apps.googleusercontent.com`).
+2. Buat OAuth Client ID tipe **Web application**.
+3. Tambahkan **Authorized JavaScript origins**:
+   - `http://localhost:5173`
+   - `https://bluemotion-dusky.vercel.app` (atau domain Vercel Anda)
+4. Salin **Client ID** (`*.apps.googleusercontent.com`).
 
----
-
-## Langkah 3: Deploy Backend Google Drive (`backend/Code.gs`)
-1. Buka [Google Apps Script](https://script.google.com) → klik **New Project** → beri nama `BiruMotion Drive Backend`.
-2. Hapus isi `Code.gs` bawaan, lalu salin seluruh isi file **`backend/Code.gs`** dari proyek ini ke editor Apps Script dan simpan (`Ctrl+S`).
-3. Klik ikon roda gigi **Project Settings** di sidebar kiri → gulir ke **Script Properties** → klik **Add script property** sebanyak 3 kali:
-   | Property | Value |
+## Langkah 3: Deploy `backend/Code.gs` (Google Apps Script)
+1. Buka [Google Apps Script](https://script.google.com) → **New Project** → salin seluruh isi **`backend/Code.gs`**.
+2. Di **Project Settings → Script Properties**, tambahkan properti berikut:
+   | Property | Keterangan |
    | :--- | :--- |
-   | `DRIVE_FOLDER_ID` | ID Folder Google Drive dari Langkah 1 |
-   | `GOOGLE_CLIENT_ID` | Client ID OAuth dari Langkah 2 |
-   | `ADMIN_EMAIL` | Alamat Gmail utama Anda (otomatis jadi Super Admin!) |
-4. Kembali ke menu **Editor** → pilih fungsi `setupDatabase` di dropdown atas → klik **Run** (izinkan akses Google Drive saat popup otorisasi muncul).
-5. Klik **Deploy** → **New deployment**:
-   - Select type: **Web app**
-   - Execute as: **Me**
-   - Who has access: **Anyone**
-6. Klik **Deploy**, lalu salin **Web App URL** (`https://script.google.com/macros/s/.../exec`).
+   | `DRIVE_FOLDER_ID` | *(Wajib)* ID folder Google Drive dari Langkah 1 |
+   | `GOOGLE_CLIENT_ID` | *(Wajib)* Client ID OAuth dari Langkah 2 |
+   | `ADMIN_EMAIL` | *(Wajib)* Gmail utama Super Admin (otomatis `Agency`) |
+   | `SPREADSHEET_ID` | *(Opsional)* ID Google Spreadsheet untuk mirror tab `Users` & `Projects` |
+   | `GEMINI_API_KEY` | *(Opsional)* Kunci Gemini untuk proxy TTS & JSON lewat Apps Script |
+   | `REQUIRE_ADMIN_APPROVAL` | *(Opsional)* Default `false` (akun Google baru otomatis `Approved` + `Trial`). Isi `true` untuk wajib persetujuan manual Admin |
+   | `WEBHOOK_SECRET` | *(Opsional)* Rahasia verifikasi webhook pembayaran Mayar/Lynk/Xendit/Midtrans |
+3. Jalankan fungsi **`setupDatabase`** sekali dari editor untuk membuat file indeks & tab Google Sheets (`Users` otomatis memiliki 9 kolom termasuk `Plan`).
+4. **Deploy → New deployment → Web app**: Execute as **Me**, Who has access **Anyone**. Salin **Web App URL**.
 
----
+## Langkah 4: Setup Environment Variables di Vercel
+Di dashboard **Vercel → Project Settings → Environment Variables**, tambahkan:
+- `GEMINI_API_KEY`: Kunci Gemini server-side untuk endpoint `/api/ai` (TTS & koreografi `s.*` otomatis tanpa mengekspos kunci ke browser).
+- `VITE_GOOGLE_CLIENT_ID`: Client ID OAuth dari Langkah 2.
+- `VITE_DRIVE_BACKEND_URL`: Web App URL `Code.gs` dari Langkah 3.
+- *(Opsional)* `VITE_GEMINI_API_KEY`: Hanya jika ingin menyertakan key default sisi klien.
 
-## Langkah 4: Ambil Google Gemini API Key (Khusus Suara AI / TTS)
-1. Buka [Google AI Studio — API Keys](https://aistudio.google.com/apikey).
-2. Klik **Create API key** (gratis kuota free tier).
-3. Kunci ini digunakan khusus untuk menghasilkan suara narator Indonesia yang natural (`gemini-2.5-flash-preview-tts`, 12 suara) — sementara ide/naskah/animasi tetap bisa 100% gratis lewat salin-tempel prompt ke Claude / ChatGPT / Gemini.
+> File `vercel.json` sudah mengecualikan `/api/` dari rewrite SPA (`"/((?!api/).*)"`) dan menyertakan header COOP untuk popup Sign In With Google.
 
----
-
-## Langkah 5: Push ke GitHub & Deploy Gratis ke Vercel
-1. Pastikan file `.env` TIDAK ikut ter-commit (sudah terdaftar di `.gitignore`).
-2. Push repositori proyek ini ke **GitHub**:
-   ```bash
-   git init
-   git add .
-   git commit -m "Deploy BiruMotion Studio dengan Google Login, Panel Admin, & Google Drive Sync"
-   git branch -M main
-   git remote add origin https://github.com/USERNAME/birumotion-studio.git
-   git push -u origin main
+## Langkah 5: Hubungkan Webhook Pembayaran Otomatis (Opsional)
+1. Isi `WEBHOOK_SECRET` di Script Properties `backend/Code.gs`.
+2. Di dashboard **Mayar.id / Lynk.id / Xendit / Midtrans**, arahkan URL Webhook ke:
+   ```text
+   https://script.google.com/macros/s/ID_DEPLOYMENT/exec?secret=RAHASIA_WEBHOOK_ANDA
    ```
-3. Buka [Vercel](https://vercel.com) → **Add New Project** → pilih repo `birumotion-studio`.
-4. Di bagian **Environment Variables**, tambahkan 3 variabel berikut:
-   - `VITE_GOOGLE_CLIENT_ID` = Client ID dari Langkah 2
-   - `VITE_DRIVE_BACKEND_URL` = Web App URL dari Langkah 3
-   - `VITE_GEMINI_API_KEY` = *(Opsional)* Gemini API Key default dari Langkah 4
-5. Klik **Deploy**!
-6. Setelah mendapat URL Vercel (misalnya `https://birumotion-studio.vercel.app`), pastikan URL tersebut sudah didaftarkan di **Authorized JavaScript origins** pada Langkah 2 agar tombol **Masuk dengan Google** bekerja sempurna.
-
-> File `vercel.json` sudah otomatis menyertakan header `Cross-Origin-Opener-Policy: same-origin-allow-popups` sesuai standar keamanan resmi Google Identity Services (GIS).
-
----
-
-## Alur Persetujuan Akun oleh Admin
-1. **Admin Login Pertama Kali:** Login dengan Gmail yang didaftarkan di `ADMIN_EMAIL` → otomatis masuk sebagai **Admin (`Approved`)**.
-2. **User Baru Login:** Jika orang lain login dengan akun Gmail mereka, akun otomatis tercatat di `birumotion_users.json` (Google Drive) dengan status **`Pending`** dan layar mereka menampilkan pesan **Menunggu Persetujuan Admin**.
-3. **Admin Menyetujui:** Admin membuka tombol **Admin** di kanan atas header → klik **Setujui** pada akun yang menunggu (atau tambahkan alamat Gmail mereka secara manual terlebih dahulu lewat form **Izinkan Email Google**).
-4. **Sinkronisasi Proyek:** Setiap akun yang disetujui dapat klik **Simpan Drive** di header untuk menyimpan proyeknya ke Google Drive dan membukanya kembali dari komputer/HP lain.
+3. Ketika pembeli membayar paket:
+   - Nominal ≥ Rp 150.000 atau nama produk mengandung `agency`/`reseller` → otomatis **Approved** + paket **`Agency`**.
+   - Pembayaran lainnya → otomatis **Approved** + paket **`Creator`**.
+4. Di menu **Pengaturan → Login, Drive & Billing (Admin)**, Anda juga dapat mengisi URL Checkout Creator/Agency & nomor WhatsApp Admin agar tombol di **Landing Page** langsung mengarah ke halaman bayar Anda.

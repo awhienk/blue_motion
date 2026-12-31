@@ -15,7 +15,7 @@ import type { Project, StyleDefinition } from '../data/types';
 import { renderProjectFrame } from '../engine/canvasRenderer';
 import { formatDateApp, formatRelativeTimeId } from '../utils/formatters';
 
-/** Live miniature rendered thumbnail of scene 1 for each project card (matching SatsetMotion) */
+/** Live miniature rendered thumbnail of scene 1 for each project card */
 const ProjectCardThumb = memo(function ProjectCardThumb({
   project,
   style,
@@ -52,6 +52,8 @@ interface ProjectsDrawerProps {
   styles: StyleDefinition[];
   driveConnected: boolean;
   syncingDrive: boolean;
+  maxProjects?: number;
+  fullWidthMobile?: boolean;
   onSyncFromDrive: () => void;
   onSelectProject: (id: string) => void;
   onCreateProject: () => void;
@@ -68,6 +70,8 @@ export function ProjectsDrawer({
   styles,
   driveConnected,
   syncingDrive,
+  maxProjects = 50,
+  fullWidthMobile = false,
   onSyncFromDrive,
   onSelectProject,
   onCreateProject,
@@ -82,6 +86,8 @@ export function ProjectsDrawer({
   const [draftName, setDraftName] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const limitLabel = maxProjects >= 999 ? '∞' : String(maxProjects);
+
   const filtered = projects.filter((p) =>
     p.title.toLowerCase().includes(query.trim().toLowerCase())
   );
@@ -90,8 +96,8 @@ export function ProjectsDrawer({
     const res = await Swal.fire({
       title: 'Hapus proyek ini?',
       text: driveConnected
-        ? `Proyek "${p.title}" akan dihapus permanen dari browser dan Google Drive. Simpan cadangan .satset.json dulu jika masih dibutuhkan.`
-        : `Proyek "${p.title}" akan dihapus dari penyimpanan browser. Simpan cadangan .satset.json dulu jika masih dibutuhkan.`,
+        ? `Proyek "${p.title}" akan dihapus permanen dari browser dan Google Drive. Simpan cadangan .birumotion.json dulu jika masih dibutuhkan.`
+        : `Proyek "${p.title}" akan dihapus dari penyimpanan browser. Simpan cadangan .birumotion.json dulu jika masih dibutuhkan.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Ya, Hapus',
@@ -111,13 +117,17 @@ export function ProjectsDrawer({
   };
 
   return (
-    <aside className="w-[276px] shrink-0 bg-white border-l border-blue-100 flex flex-col h-full overflow-hidden">
+    <aside
+      className={`${
+        fullWidthMobile ? 'w-full' : 'w-[276px]'
+      } shrink-0 bg-white lg:border-l border-blue-100 flex flex-col h-full overflow-hidden`}
+    >
       {/* Header */}
       <div className="p-3.5 border-b border-slate-100 space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900">Proyek Saya</h2>
           <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-            {projects.length}/20
+            {projects.length}/{limitLabel}
           </span>
         </div>
 
@@ -125,7 +135,7 @@ export function ProjectsDrawer({
         <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[10px]">
           <span className="inline-flex items-center gap-1 font-bold text-slate-700 truncate">
             <Cloud className={`w-3.5 h-3.5 shrink-0 ${driveConnected ? 'text-emerald-600' : 'text-slate-400'}`} />
-            {driveConnected ? 'Google Drive Aktif' : 'Penyimpanan Lokal'}
+            {driveConnected ? 'Google Drive Aktif' : 'Penyimpanan IndexedDB'}
           </span>
           {driveConnected && (
             <button
@@ -154,12 +164,12 @@ export function ProjectsDrawer({
           className="w-full inline-flex items-center justify-center gap-2 py-1.5 px-3 rounded-xl bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-xs font-semibold transition-colors"
         >
           <Upload className="w-3.5 h-3.5" />
-          Impor proyek (.json)
+          Impor proyek (.birumotion.json)
         </button>
         <input
           ref={fileRef}
           type="file"
-          accept=".json,.satset.json"
+          accept=".json,.birumotion.json,.satset.json"
           className="hidden"
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -186,12 +196,12 @@ export function ProjectsDrawer({
           <div className="text-center py-8 px-3 text-xs text-slate-400 space-y-1.5">
             <div>
               {projects.length === 0
-                ? 'Belum ada proyek tersimpan (0/20).'
+                ? `Belum ada proyek tersimpan (0/${limitLabel}).`
                 : 'Tidak ada proyek yang cocok dengan pencarian.'}
             </div>
             {projects.length === 0 && (
               <div className="text-[11px] text-slate-500">
-                Klik <strong>Tambah Proyek Baru</strong> atau <strong>Impor proyek (.json)</strong> di atas.
+                Klik <strong>Tambah Proyek Baru</strong> atau <strong>Impor proyek</strong> di atas.
               </div>
             )}
           </div>
@@ -284,7 +294,7 @@ export function ProjectsDrawer({
                 </button>
                 <button
                   type="button"
-                  title="Simpan proyek ke file (.satset.json)"
+                  title="Simpan proyek ke file (.birumotion.json)"
                   onClick={(e) => {
                     e.stopPropagation();
                     onExportProjectJson(p);

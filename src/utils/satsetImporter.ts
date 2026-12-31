@@ -308,7 +308,7 @@ export function parseSatsetProjectFile(rawJsonText: string, fallbackFileName = '
     const seoTitle = src.seo?.title || src.title || base.title;
     const seoHashtags = Array.isArray(src.seo?.hashtags) && src.seo.hashtags.length > 0
       ? src.seo.hashtags.join(' ')
-      : '#birumotion #satsetmotion #reels';
+      : '#birumotion #motiongraphics #reels';
     const seoTagsText = Array.isArray(src.seo?.tags) && src.seo.tags.length > 0
       ? `\n\nKata kunci: ${src.seo.tags.slice(0, 8).join(', ')}`
       : '';
@@ -420,5 +420,5 @@ export function parseSatsetProjectFile(rawJsonText: string, fallbackFileName = '
     };
   }
 
-  throw new Error('Format .satset.json tidak dikenali (tidak ditemukan daftar scene).');
+  throw new Error('Format file proyek (.birumotion.json / .json) tidak dikenali (tidak ditemukan daftar scene).');
 }

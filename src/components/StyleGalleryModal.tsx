@@ -314,7 +314,7 @@ export function StyleGalleryModal({
                   </div>
                 )}
 
-                {/* Bottom 4-Slide Clickable Indicator Dots (SatsetMotion style) */}
+                {/* Bottom 4-Slide Clickable Indicator Dots */}
                 <div
                   className="absolute bottom-3 left-0 right-0 flex items-center justify-center gap-1.5 z-10"
                   onClick={(e) => e.stopPropagation()}
@@ -338,7 +338,7 @@ export function StyleGalleryModal({
 
             {/* Right Column: Style Metadata Header + Filters + Hover-Animated Card Grid */}
             <div className="flex flex-col min-h-0 overflow-hidden">
-              {/* Style Metadata Header (matches SatsetMotion inspector strip in blue theme) */}
+              {/* Style Metadata Header */}
               <div className="px-5 py-3.5 border-b border-slate-100 bg-gradient-to-r from-blue-50/40 to-white space-y-2.5">
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="space-y-1 min-w-0 flex-1">
@@ -534,7 +534,7 @@ export function StyleGalleryModal({
             </div>
           </div>
 
-          {/* Bottom Bar (SatsetMotion-style playback controls + Pakai gaya ini / Selesai) */}
+          {/* Bottom Bar (playback controls + Pakai gaya ini / Selesai) */}
           <div className="px-5 py-3 border-t border-blue-100 bg-slate-50/80 flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2.5">
               <button

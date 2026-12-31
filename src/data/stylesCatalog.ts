@@ -19,7 +19,7 @@ export const STYLE_CATEGORIES: StyleCategory[] = [
  *   Low-Poly Diorama, Hologram 3D, Apple Keynote 3D, Bento Glass UI, Vox Dokumenter, Kurzgesagt Kosmos,
  *   Anime Speedline, Manga Panel, Swiss Kinetic, Brutalis Poster, Risograph Print, Y2K Chrome,
  *   Glitch Datamosh, Remotion Code Lab)
- * - 65 Gaya Lengkap Duplikasi Satset Motion (100% paritas seluruh galeri asli)
+ * - 65 Gaya Lengkap Kurasi Studio (eksklusif BiruMotion)
  */
 export const BUILT_IN_STYLES: StyleDefinition[] = [
   // =========================================================================
@@ -439,7 +439,7 @@ export const BUILT_IN_STYLES: StyleDefinition[] = [
   },
 
   // =========================================================================
-  // 65 GAYA BAWAAN DUPLIKASI LENGKAP SATSET MOTION
+  // 65 GAYA BAWAAN KOLEKSI LENGKAP BIRUMOTION STUDIO
   // =========================================================================
   {
     id: 'otomatis',
@@ -1196,7 +1196,7 @@ export const BUILT_IN_STYLES: StyleDefinition[] = [
     categories: ['Ceria & Energik'],
     mode: '2D',
     description: 'Grid kobalt/oranye menyala, bintang diskon hijau limau berputar, lempeng miring & panah zigzag.',
-    modelHint: 'Juara untuk iklan produk, kelas online & jualan (100% cocok .satset.json)',
+    modelHint: 'Juara untuk iklan produk, kelas online & jualan (ekspor .birumotion.json)',
     renderLoad: 'Ringan',
     render: {
       bgPrimary: '#c2590a',
@@ -2264,7 +2264,7 @@ export const BUILT_IN_STYLES: StyleDefinition[] = [
       handDrawn: true,
     },
   },
-  // 5 Gaya Spesial & Komunitas SatsetMotion (lengkapi 100% seluruh 67 gaya asli!)
+  // 5 Gaya Spesial & Komunitas BiruMotion (melengkapi koleksi eksklusif)
   {
     id: 'kolase-rusa',
     name: 'Kolase Rusa',

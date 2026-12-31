@@ -1,10 +1,21 @@
 declare const __APP_VERSION__: string;
 declare const __APP_BUILD_TIME__: string;
 
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v1.5.0';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'v2.0.0';
 export const APP_BUILD_TIME = typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : '';
 
 export const APP_CHANGELOG: { version: string; date: string; notes: string[] }[] = [
+  {
+    version: 'v2.0.0',
+    date: '31/12/2026',
+    notes: [
+      'Mesin motion prosedural v2: 32 ikon vektor semantik, Bento Card, Price Tag, Progress Ring, Bar Chart, Chat Bubble & partikel ambien.',
+      '8 Template Komersial Siap Jual (Kuliner UMKM, Skincare Affiliate, Jasa B2B, Properti, Kelas Online, SaaS, Fakta Editorial, Motivasi Kinetik).',
+      'Koreografi AI s.* sesungguhnya di Langkah 4 + transisi lintas scene sejati + 28 template thumbnail lengkap + Safe-Zone TikTok/Reels.',
+      'Export MP4 kini menyertakan SFX transisi & s.sfx, 6 musik latar (BGM) bebas royalti bawaan, Auto-Ducking, serta sinkronisasi kata berbasis energi suara.',
+      'Tampilan Mobile-First responsif penuh untuk HP, penyimpanan IndexedDB anti-hilang, Multi-Client Brand Kit, Landing Page komersial, proxy AI Vercel (/api/ai), dan dukungan paket Trial/Creator/Agency + webhook pembayaran.',
+    ],
+  },
   {
     version: 'v1.5.2',
     date: '09/12/2026',
@@ -50,7 +61,7 @@ export const APP_CHANGELOG: { version: string; date: string; notes: string[] }[]
     version: 'v1.2.0',
     date: '09/12/2026',
     notes: [
-      '106 gaya motion (67 SatsetMotion + 18 gaya 3D & viral termasuk Roblox 3D), demo 14 detik 4-adegan, dan impor penuh .satset.json (kode s.* + audio).',
+      '106 gaya motion (termasuk 18 gaya 3D & viral seperti Roblox 3D), demo 14 detik 4-adegan, dan impor proyek lintas format (kode s.* + audio).',
     ],
   },
 ];

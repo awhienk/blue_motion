@@ -5,6 +5,7 @@ import {
   buildPromptForStep,
   callUniversalAiJson,
   createCustomStyleFromIdea,
+  extractPaletteFromImageDataUrl,
 } from '../engine/aiService';
 
 interface CustomStyleModalProps {
@@ -37,6 +38,8 @@ export function CustomStyleModal({
   const [expanding, setExpanding] = useState(false);
   const [caveatOpen, setCaveatOpen] = useState(false);
   const [refFileName, setRefFileName] = useState('');
+  const [extractedPalette, setExtractedPalette] = useState<Partial<StyleDefinition['render']> | null>(null);
+  const [extracting, setExtracting] = useState(false);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -44,6 +47,57 @@ export function CustomStyleModal({
     if (open && !dlg.open) dlg.showModal();
     if (!open && dlg.open) dlg.close();
   }, [open]);
+
+  const handleReferenceFile = async (file: File) => {
+    setRefFileName(file.name);
+    setExtracting(true);
+    try {
+      let frameDataUrl = '';
+      if (file.type.startsWith('image/')) {
+        frameDataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+      } else if (file.type.startsWith('video/')) {
+        const objUrl = URL.createObjectURL(file);
+        frameDataUrl = await new Promise<string>((resolve) => {
+          const vid = document.createElement('video');
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.src = objUrl;
+          vid.onloadeddata = () => {
+            vid.currentTime = Math.min(1, (vid.duration || 2) * 0.25);
+          };
+          vid.onseeked = () => {
+            const c = document.createElement('canvas');
+            c.width = 160;
+            c.height = 160;
+            const ctx = c.getContext('2d');
+            if (ctx) ctx.drawImage(vid, 0, 0, 160, 160);
+            URL.revokeObjectURL(objUrl);
+            resolve(c.toDataURL('image/jpeg', 0.8));
+          };
+          vid.onerror = () => {
+            URL.revokeObjectURL(objUrl);
+            resolve('');
+          };
+        });
+      }
+      if (frameDataUrl) {
+        const pal = await extractPaletteFromImageDataUrl(frameDataUrl);
+        setExtractedPalette(pal);
+        if (!name.trim()) setName(file.name.replace(/\.[^.]+$/, '').slice(0, 26));
+        if (!prompt.trim()) {
+          setPrompt(`Gaya visual dengan palet warna otomatis dari "${file.name}" (${pal.dark ? 'nuansa gelap elegan' : 'nuansa terang bersih'}).`);
+        }
+        onNotify(`Palet warna brand berhasil diekstrak dari "${file.name}"!`);
+      }
+    } finally {
+      setExtracting(false);
+    }
+  };
 
   const handleExpandWithAi = async () => {
     if (!prompt.trim() && !name.trim()) {
@@ -79,11 +133,17 @@ export function CustomStyleModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const created = createCustomStyleFromIdea(name || 'Gaya Kustomku', prompt, mode);
+    const created = createCustomStyleFromIdea(
+      name || 'Gaya Kustomku',
+      prompt,
+      mode,
+      extractedPalette || undefined
+    );
     onSaveStyle(created);
     setName('');
     setPrompt('');
     setRefFileName('');
+    setExtractedPalette(null);
     onClose();
   };
 
@@ -150,25 +210,47 @@ export function CustomStyleModal({
             </div>
 
             {inputMode !== 'text' && (
-              <label className="block p-4 rounded-xl border-2 border-dashed border-blue-200 bg-blue-50/40 text-center cursor-pointer hover:border-blue-400">
-                <input
-                  type="file"
-                  accept={inputMode === 'photo' ? 'image/*' : 'video/*'}
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      setRefFileName(f.name);
-                      if (!prompt) setPrompt(`Gaya visual terinspirasi dari referensi ${f.name}`);
-                    }
-                  }}
-                />
-                <span className="text-xs font-bold text-blue-800">
-                  {refFileName
-                    ? `Referensi dipilih: ${refFileName}`
-                    : `Klik untuk unggah referensi ${inputMode === 'photo' ? 'foto' : 'cuplikan video'}`}
-                </span>
-              </label>
+              <div className="space-y-2">
+                <label className="block p-4 rounded-xl border-2 border-dashed border-blue-200 bg-blue-50/40 text-center cursor-pointer hover:border-blue-400">
+                  <input
+                    type="file"
+                    accept={inputMode === 'photo' ? 'image/*' : 'video/*'}
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleReferenceFile(f);
+                    }}
+                  />
+                  <span className="text-xs font-bold text-blue-800 inline-flex items-center gap-1.5">
+                    {extracting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {extracting
+                      ? 'Mengekstrak palet warna...'
+                      : refFileName
+                      ? `Referensi: ${refFileName} (klik untuk ganti)`
+                      : `Klik untuk unggah referensi ${inputMode === 'photo' ? 'foto' : 'cuplikan video'}`}
+                  </span>
+                </label>
+                {extractedPalette && (
+                  <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-[11px] font-bold text-slate-600">Palet terekstrak:</span>
+                    {[
+                      extractedPalette.bgPrimary,
+                      extractedPalette.accent,
+                      extractedPalette.accent2,
+                      extractedPalette.surface,
+                    ]
+                      .filter(Boolean)
+                      .map((hex, i) => (
+                        <span
+                          key={`${hex}-${i}`}
+                          title={hex}
+                          style={{ backgroundColor: hex }}
+                          className="w-6 h-6 rounded-full border-2 border-white shadow ring-1 ring-slate-300"
+                        />
+                      ))}
+                  </div>
+                )}
+              </div>
             )}
 
             <div className="grid grid-cols-[1fr_110px] gap-2.5">

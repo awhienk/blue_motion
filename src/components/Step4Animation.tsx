@@ -18,6 +18,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  ShieldCheck,
   Sparkles,
   Subtitles,
   Upload,
@@ -39,13 +40,20 @@ import {
 import type {
   AnchorPosition,
   AppSettings,
+  BuiltInBgmId,
   Project,
   SceneItem,
   SceneVisualType,
   SocialPlatform,
   StyleDefinition,
+  UserPlan,
 } from '../data/types';
-import { blobToDataUrl, playTransitionSfx } from '../engine/audioEngine';
+import {
+  blobToDataUrl,
+  BUILT_IN_BGM_TRACKS,
+  getBuiltInBgmPreviewUrl,
+  playTransitionSfx,
+} from '../engine/audioEngine';
 import {
   getSceneAtTime,
   preloadProjectImages,
@@ -76,13 +84,19 @@ interface Step4Props {
   project: Project;
   settings: AppSettings;
   activeStyle: StyleDefinition;
+  isGenerating?: boolean;
+  userPlan?: UserPlan;
+  isAdmin?: boolean;
   onUpdateProject: (patch: Partial<Project>) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onOpenStyleGallery: () => void;
+  onOpenTemplateGallery?: () => void;
   onRegenerateBatch: (startIdx: number, endIdx: number) => void;
   onRegenerateSocial: () => void;
   onOpenPasteModal: () => void;
   onCopyPrompt: () => void;
+  onExportComplete?: () => void;
+  onRequestUpgrade?: (reason?: string) => void;
   onNotify: (msg: string) => void;
   exportTriggerNonce?: number;
 }
@@ -90,8 +104,10 @@ interface Step4Props {
 export function Step4LeftPanel({
   project,
   activeStyle,
+  isGenerating,
   onUpdateProject,
   onOpenStyleGallery,
+  onOpenTemplateGallery,
   onRegenerateBatch,
   onOpenPasteModal,
   onCopyPrompt,
@@ -115,24 +131,26 @@ export function Step4LeftPanel({
     <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-4">
       {/* Animasi Otomatis Card */}
       <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-700 to-sky-600 text-white space-y-2.5 shadow-sm shadow-blue-700/25">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="text-xs font-extrabold flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4" /> Animasi Otomatis
+            <Sparkles className="w-4 h-4" /> Koreografi Animasi AI
           </div>
-          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/20">
+          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/20 truncate max-w-[120px]">
             {activeStyle.name}
           </span>
         </div>
         <p className="text-[11px] text-blue-100 leading-relaxed">
-          Perbarui variasi tata letak, gerakan kamera, dan grafik semua scene sekaligus mengikuti gaya aktif.
+          Hasilkan kode animasi prosedural <code className="font-mono-code">s.*</code> unik (ikon vektor, Bento, chart, harga &amp; partikel) untuk tiap scene!
         </p>
         <div className="flex gap-1.5">
           <button
             type="button"
+            disabled={isGenerating}
             onClick={() => onRegenerateBatch(0, Math.max(0, totalCount - 1))}
-            className="flex-1 py-2 px-2.5 rounded-xl bg-white hover:bg-blue-50 text-blue-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
+            className="flex-1 py-2 px-2.5 rounded-xl bg-white hover:bg-blue-50 disabled:opacity-60 text-blue-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Buat ulang semua
+            {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {isGenerating ? 'Meracik...' : 'Buat ulang semua'}
           </button>
           <button
             type="button"
@@ -142,6 +160,15 @@ export function Step4LeftPanel({
             Ganti gaya
           </button>
         </div>
+        {onOpenTemplateGallery && (
+          <button
+            type="button"
+            onClick={onOpenTemplateGallery}
+            className="w-full py-1.5 px-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-bold transition-colors"
+          >
+            Ganti dari 9 Template Komersial
+          </button>
+        )}
       </div>
 
       {/* Progress & Batch Selector */}
@@ -287,19 +314,28 @@ const SceneMiniThumb = memo(function SceneMiniThumb({
 export function Step4CenterStage({
   project,
   activeStyle,
+  isGenerating,
+  userPlan = 'Creator',
+  isAdmin = false,
   onUpdateProject,
   onUpdateSettings,
   onRegenerateBatch,
   onRegenerateSocial,
+  onExportComplete,
+  onRequestUpgrade,
   onNotify,
   exportTriggerNonce,
 }: Step4Props) {
+  const effectivePlan: UserPlan = isAdmin ? 'Agency' : userPlan;
+  const isTrialPlan = effectivePlan === 'Trial';
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0.55);
   const [muted, setMuted] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [builtInBgmUrl, setBuiltInBgmUrl] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<CustomTab>('subtitle');
   const [socialPlatform, setSocialPlatform] = useState<SocialPlatform>('tiktok');
-  const [quality, setQuality] = useState<ExportQuality>('1080p');
+  const [quality, setQuality] = useState<ExportQuality>(isTrialPlan ? '720p' : '1080p');
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [draggingOverlay, setDraggingOverlay] = useState<'subtitle' | 'logo' | null>(null);
@@ -315,6 +351,23 @@ export function Step4CenterStage({
   const bgmInputRef = useRef<HTMLInputElement>(null);
   const customCoverRef = useRef<HTMLInputElement>(null);
   const exportSectionRef = useRef<HTMLDivElement>(null);
+
+  const activeBgmSrc = project.audio.bgmDataUrl || builtInBgmUrl;
+
+  useEffect(() => {
+    const id = project.audio.builtInBgmId || 'none';
+    if (project.audio.bgmDataUrl || id === 'none') {
+      setBuiltInBgmUrl(null);
+      return;
+    }
+    let cancelled = false;
+    getBuiltInBgmPreviewUrl(id).then((url) => {
+      if (!cancelled) setBuiltInBgmUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.audio.builtInBgmId, project.audio.bgmDataUrl]);
 
   const totalDuration = Math.max(
     1,
@@ -348,6 +401,8 @@ export function Step4CenterStage({
     const sInfo = getSceneAtTime(project.scenes, currentTime);
     renderProjectFrame(ctx, canvas.width, canvas.height, project, activeStyle, currentTime, {
       forceThumbnailOnly: activeTab === 'thumbnail' && currentTime < 0.5,
+      showSafeZone,
+      forceTrialBadge: isTrialPlan,
       onSfx:
         playing && !muted && project.audio.sfxEnabled
           ? (name, atSec, vol = 0.7) => {
@@ -358,14 +413,13 @@ export function Step4CenterStage({
                 !playedSfxCuesRef.current.has(cueKey)
               ) {
                 playedSfxCuesRef.current.add(cueKey);
-                // playTransitionSfx expects 0..100 volume scale
                 const effVolPct = Math.max(8, Math.min(100, Math.round(project.audio.sfxVolume * vol)));
-                playTransitionSfx(project.audio.sfxMode, effVolPct);
+                playTransitionSfx(project.audio.sfxMode, effVolPct, sInfo.index, name);
               }
             }
           : undefined,
     });
-  }, [project, activeStyle, currentTime, activeTab, canvasDims.w, canvasDims.h, playing, muted]);
+  }, [project, activeStyle, currentTime, activeTab, canvasDims.w, canvasDims.h, playing, muted, showSafeZone, isTrialPlan]);
 
   // Clear played SFX cues whenever playback stops or scene changes
   useEffect(() => {
@@ -387,9 +441,10 @@ export function Step4CenterStage({
       voiceAudioRef.current.volume = muted ? 0 : project.audio.voiceVolume / 100;
       voiceAudioRef.current.play().catch(() => {});
     }
-    if (bgmAudioRef.current && project.audio.bgmDataUrl) {
-      bgmAudioRef.current.currentTime = currentTime % (bgmAudioRef.current.duration || 60);
-      bgmAudioRef.current.volume = muted ? 0 : project.audio.bgmVolume / 100;
+    if (bgmAudioRef.current && activeBgmSrc) {
+      bgmAudioRef.current.currentTime = currentTime % (bgmAudioRef.current.duration || 16);
+      const duckFactor = project.audio.audioDataUrl && project.audio.bgmAutoDuck !== false ? 0.36 : 1;
+      bgmAudioRef.current.volume = muted ? 0 : (project.audio.bgmVolume / 100) * duckFactor;
       bgmAudioRef.current.play().catch(() => {});
     }
 
@@ -503,12 +558,22 @@ export function Step4CenterStage({
     });
     const a = document.createElement('a');
     a.href = out.toDataURL('image/png');
-    a.download = `${project.title.replace(/[^\w\-]+/g, '_') || 'thumbnail'}_cover.png`;
+    a.download = `${project.title.replace(/[^\w-]+/g, '_') || 'thumbnail'}_cover.png`;
     a.click();
     onNotify('Gambar thumbnail PNG berhasil diunduh!');
   };
 
   const handleExportVideo = async () => {
+    const effectiveQuality: ExportQuality = isTrialPlan ? '720p' : quality;
+    if (isTrialPlan && quality !== '720p') {
+      onRequestUpgrade?.('Export 1080p/4K tanpa watermark tersedia di paket Creator & Agency.');
+      return;
+    }
+    if (effectivePlan === 'Creator' && quality === '4k') {
+      onRequestUpgrade?.('Export 4K ultra tajam tersedia di paket Agency & Reseller License.');
+      return;
+    }
+
     setPlaying(false);
     setExporting(true);
     const controller = new AbortController();
@@ -518,7 +583,8 @@ export function Step4CenterStage({
       const result = await exportProjectToMp4({
         project,
         style: activeStyle,
-        quality,
+        quality: effectiveQuality,
+        isTrialPlan,
         onProgress: setExportProgress,
         signal: controller.signal,
       });
@@ -526,11 +592,12 @@ export function Step4CenterStage({
       const url = URL.createObjectURL(result.blob);
       const a = document.createElement('a');
       a.href = url;
-      const safeName = (project.title || 'birumotion-video').replace(/[^\w\-]+/g, '_');
-      a.download = `${safeName}_${quality}.${result.extension}`;
+      const safeName = (project.title || 'birumotion-video').replace(/[^\w-]+/g, '_');
+      a.download = `${safeName}_${effectiveQuality}.${result.extension}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
-      onNotify(`Video berhasil diekspor (${result.extension.toUpperCase()}) dan mulai diunduh!`);
+      onExportComplete?.();
+      onNotify(`Video berhasil diekspor (${result.extension.toUpperCase()} + Audio + SFX) dan mulai diunduh!`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal mengekspor video.');
     } finally {
@@ -563,15 +630,15 @@ export function Step4CenterStage({
       {project.audio.audioDataUrl && (
         <audio ref={voiceAudioRef} src={project.audio.audioDataUrl} className="hidden" />
       )}
-      {project.audio.bgmDataUrl && (
-        <audio ref={bgmAudioRef} src={project.audio.bgmDataUrl} loop className="hidden" />
+      {activeBgmSrc && (
+        <audio ref={bgmAudioRef} src={activeBgmSrc} loop className="hidden" />
       )}
 
       <div className="max-w-4xl mx-auto space-y-5 pb-8">
-        {/* 1. Sync Helper Pill */}
-        <div className="flex items-center justify-center">
+        {/* 1. Sync Helper + Safe-Zone Bar */}
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white border border-blue-200 text-xs shadow-xs">
-            <span className="text-slate-600">Subtitle tidak pas dengan suara?</span>
+            <span className="text-slate-600">Subtitle kurang pas?</span>
             <button
               type="button"
               onClick={handleSyncSubtitleNow}
@@ -580,6 +647,18 @@ export function Step4CenterStage({
               Samakan otomatis
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowSafeZone((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border shadow-xs transition-colors ${
+              showSafeZone
+                ? 'bg-rose-600 text-white border-rose-600'
+                : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            {showSafeZone ? 'Safe-Zone: ON' : 'Cek Safe-Zone TikTok/Reels'}
+          </button>
         </div>
 
         {/* 2. Live Interactive HTML5 Canvas Player */}
@@ -731,10 +810,12 @@ export function Step4CenterStage({
 
             <button
               type="button"
+              disabled={isGenerating}
               onClick={() => onRegenerateBatch(sceneInfo.index, sceneInfo.index)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 disabled:opacity-60 text-blue-700 text-xs font-bold"
             >
-              <Wand2 className="w-3.5 h-3.5" /> Revisi animasi
+              {isGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+              {isGenerating ? 'Meracik...' : 'Revisi animasi'}
             </button>
           </div>
 
@@ -806,7 +887,7 @@ export function Step4CenterStage({
             </label>
           </div>
 
-          {/* Optional Satset s.* Procedural Code Inspector */}
+          {/* Optional BiruMotion s.* Procedural Code Inspector */}
           <div className="pt-2 border-t border-slate-100 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <button
@@ -816,7 +897,7 @@ export function Step4CenterStage({
               >
                 <Code2 className="w-3.5 h-3.5" />
                 {activeScene.code
-                  ? `Kode Animasi Satset (s.*) aktif — ${codeDrawerOpen ? 'Sembunyikan' : 'Inspeksi / Edit'}`
+                  ? `Kode Animasi Prosedural (s.*) aktif — ${codeDrawerOpen ? 'Sembunyikan' : 'Inspeksi / Edit'}`
                   : `${codeDrawerOpen ? 'Tutup' : 'Buka'} Editor Kode Animasi (s.*)`}
               </button>
               {activeScene.code && (
@@ -824,11 +905,11 @@ export function Step4CenterStage({
                   type="button"
                   onClick={() => {
                     updateActiveScene({ code: undefined });
-                    onNotify('Kode s.* dihapus — scene kini memakai gaya visual BiruMotion aktif.');
+                    onNotify('Kode s.* dihapus — scene kini memakai layout visual BiruMotion aktif.');
                   }}
                   className="text-[10px] font-bold text-rose-600 hover:underline"
                 >
-                  Pakai gaya visual standar (mis. Roblox 3D)
+                  Pakai layout standar (mis. Roblox 3D)
                 </button>
               )}
             </div>
@@ -842,11 +923,11 @@ export function Step4CenterStage({
                   onChange={(e) =>
                     updateActiveScene({ code: e.target.value.trim() ? e.target.value : undefined })
                   }
-                  placeholder="// Opsional: tulis kode animasi DSL s.* (stage 720x1280), contoh:&#10;// s.rect(160, 420, 400, 140, { r: 24, fill: '#2563eb' });&#10;// s.text3d('HALO!', 360, 490, { size: 72, color: '#ffffff' });"
+                  placeholder="// Opsional: tulis kode animasi DSL s.* (stage 720x1280), contoh:&#10;// s.bentoCard(80, 320, 560, 320, { r: 30, fill: '#ffffff', accentTop: '#2563eb' });&#10;// s.icon('rocket', 360, 440, { size: 92, color: '#fff', bg: '#2563eb' });"
                   className="w-full px-3 py-2 text-[11px] font-mono-code bg-slate-900 text-sky-200 border border-slate-700 rounded-xl outline-none focus:border-sky-400 resize-y"
                 />
                 <p className="text-[10px] text-slate-500">
-                  Kompatibel penuh dengan API prosedural Satset (`s.t`, `s.ease`, `s.at`, `s.pop`, `s.wave`, `s.group`, `s.rect`, `s.circle`, `s.line`, `s.polyline`, `s.shape`, `s.shapes.star`, `s.text3d`, `s.glow`, `s.sfx`).
+                  Mendukung API prosedural BiruMotion v2 (`s.icon`, `s.bentoCard`, `s.badge`, `s.priceTag`, `s.progressRing`, `s.barChart`, `s.chatBubble`, `s.particles`, `s.text3d`, `s.pop`, `s.at`, `s.wave`, `s.sfx`).
                 </p>
               </div>
             )}
@@ -1941,13 +2022,46 @@ export function Step4CenterStage({
                 }
                 className="w-full"
               />
+              <select
+                value={project.audio.builtInBgmId || 'none'}
+                onChange={(e) =>
+                  onUpdateProject({
+                    audio: {
+                      ...project.audio,
+                      builtInBgmId: e.target.value as BuiltInBgmId,
+                      bgmDataUrl: null,
+                      bgmFileName: '',
+                    },
+                  })
+                }
+                className="w-full px-2 py-1 text-[11px] font-bold bg-white border border-slate-200 rounded-lg outline-none"
+              >
+                {BUILT_IN_BGM_TRACKS.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.id === 'none' ? tr.name : `♪ ${tr.name} (${tr.mood})`}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={project.audio.bgmAutoDuck !== false}
+                  onChange={(e) =>
+                    onUpdateProject({
+                      audio: { ...project.audio, bgmAutoDuck: e.target.checked },
+                    })
+                  }
+                  className="accent-blue-600"
+                />
+                Auto-ducking (BGM mengecil saat narator bicara)
+              </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => bgmInputRef.current?.click()}
-                  className="flex-1 py-1 px-2 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 text-[11px] font-bold text-slate-700 truncate"
+                  className="flex-1 py-1 px-2 rounded-lg bg-white hover:bg-blue-50 border border-slate-200 text-[10px] font-bold text-slate-700 truncate"
                 >
-                  {project.audio.bgmFileName || 'Pilih file musik...'}
+                  {project.audio.bgmFileName || 'Atau unggah MP3 sendiri...'}
                 </button>
                 {project.audio.bgmDataUrl && (
                   <button
@@ -1989,10 +2103,13 @@ export function Step4CenterStage({
               onChange={(e) => setQuality(e.target.value as ExportQuality)}
               className="px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-extrabold text-slate-800 outline-none"
             >
-              <option value="auto">Otomatis (sesuai perangkat)</option>
-              <option value="720p">720p (cepat)</option>
-              <option value="1080p">1080p (tajam · disarankan)</option>
-              <option value="4k">4K (ultra tajam)</option>
+              <option value="720p">720p {isTrialPlan ? '(Trial · +Watermark)' : '(cepat)'}</option>
+              <option value="1080p">
+                1080p {isTrialPlan ? '(Creator · Tanpa Watermark 🔒)' : '(tajam · disarankan)'}
+              </option>
+              <option value="4k">
+                4K {effectivePlan === 'Agency' ? '(ultra tajam · Komersial)' : '(Agency 🔒)'}
+              </option>
             </select>
 
             <button

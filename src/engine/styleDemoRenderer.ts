@@ -14,7 +14,7 @@ interface DemoSlideSpec {
 }
 
 /**
- * Bespoke 4-slide SatsetMotion-faithful live procedural demos (`s.*` DSL)
+ * Bespoke 4-slide BiruMotion live procedural demos (`s.*` DSL)
  * for signature iconic styles so users see authentic multi-second motion previews!
  */
 const BESPOKE_STYLE_DEMOS: Record<string, DemoSlideSpec[]> = {
@@ -814,7 +814,7 @@ function drawDemoCaptionBar(
 /**
  * Renders a multi-scene (4-slide × 3.5s = 14s) interactive demo for any style in StyleGalleryModal.
  * Supports:
- * - Bespoke SatsetMotion `s.*` multi-scene demos for iconic styles
+ * - Bespoke BiruMotion `s.*` multi-scene demos for iconic styles
  * - Dynamic 4-slide animated showcase for all 106+ styles (including Roblox 3D, Voxel, Lego, Clay, etc.)
  * - Synchronized `onSfx` trigger callback for procedural Web Audio feedback!
  */

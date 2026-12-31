@@ -18,6 +18,7 @@ import {
 import { computeCumulativeCuts, GEMINI_VOICES } from '../data/presets';
 import type { AppSettings, Project } from '../data/types';
 import {
+  alignScenesWordTimestamps,
   blobToDataUrl,
   extractWaveformPeaks,
   generateAiVoiceover,
@@ -29,6 +30,7 @@ import { formatBytes, formatTimeClock } from '../utils/formatters';
 interface Step3Props {
   project: Project;
   settings: AppSettings;
+  sessionToken?: string;
   onUpdateProject: (patch: Partial<Project>) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onGoNextStep: () => void;
@@ -38,6 +40,7 @@ interface Step3Props {
 export function Step3LeftPanel({
   project,
   settings,
+  sessionToken,
   onUpdateProject,
   onUpdateSettings,
   onNotify,
@@ -89,10 +92,15 @@ export function Step3LeftPanel({
         voiceId: project.audio.voiceId,
         scriptText: fullScript,
         speakingStyle: project.audio.speakingStyle,
+        driveBackendUrl: settings.driveBackendUrl,
+        sessionToken,
       });
       const synced = syncScenesToDuration(res.durationSec);
+      const alignedScenes = res.isDemoFallback
+        ? synced.scenes
+        : await alignScenesWordTimestamps(res.dataUrl, synced.scenes);
       onUpdateProject({
-        scenes: synced.scenes,
+        scenes: alignedScenes,
         audio: {
           ...project.audio,
           audioDataUrl: res.dataUrl,
@@ -105,8 +113,8 @@ export function Step3LeftPanel({
       });
       onNotify(
         res.isDemoFallback
-          ? `Audio demo narator ${selectedVoice.id} siap! (Isi Gemini API Key gratis di Pengaturan untuk suara Gemini TTS asli)`
-          : `Suara Gemini TTS (${selectedVoice.id}) berhasil dibuat & disinkronkan!`
+          ? `Panduan ritme ${selectedVoice.id} siap! (Aktifkan Gemini API Key di Pengaturan atau server Vercel untuk suara AI asli)`
+          : `Suara Gemini TTS (${selectedVoice.id}) berhasil dibuat & subtitle otomatis sinkron!`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Gagal membuat suara narator.');
@@ -120,8 +128,9 @@ export function Step3LeftPanel({
       const dataUrl = await blobToDataUrl(file);
       const durationSec = await measureAudioDuration(dataUrl);
       const synced = syncScenesToDuration(durationSec);
+      const alignedScenes = await alignScenesWordTimestamps(dataUrl, synced.scenes);
       onUpdateProject({
-        scenes: synced.scenes,
+        scenes: alignedScenes,
         audio: {
           ...project.audio,
           audioDataUrl: dataUrl,
@@ -132,7 +141,7 @@ export function Step3LeftPanel({
           sceneCuts: synced.cuts,
         },
       });
-      onNotify(`File audio "${file.name}" berhasil dimuat & dipotong otomatis ke ${project.scenes.length} scene.`);
+      onNotify(`File audio "${file.name}" berhasil dimuat & disinkronkan per kata ke ${project.scenes.length} scene.`);
     } catch {
       onNotify('Gagal membaca file audio. Pastikan format WAV/MP3/M4A valid.');
     }
@@ -159,8 +168,9 @@ export function Step3LeftPanel({
         const dataUrl = await blobToDataUrl(blob);
         const durationSec = await measureAudioDuration(dataUrl);
         const synced = syncScenesToDuration(durationSec);
+        const alignedScenes = await alignScenesWordTimestamps(dataUrl, synced.scenes);
         onUpdateProject({
-          scenes: synced.scenes,
+          scenes: alignedScenes,
           audio: {
             ...project.audio,
             audioDataUrl: dataUrl,
@@ -171,7 +181,7 @@ export function Step3LeftPanel({
             sceneCuts: synced.cuts,
           },
         });
-        onNotify('Rekaman suara langsung selesai & siap disinkronkan!');
+        onNotify('Rekaman suara selesai & subtitle berhasil disinkronkan!');
       };
       mediaRecRef.current = rec;
       rec.start();
